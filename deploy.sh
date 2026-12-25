@@ -97,7 +97,7 @@ if [ -n "$(git status --porcelain)" ]; then
     die "working tree is not clean; commit/stash local changes first"
 fi
 
-git fetch --prune origin || die "git fetch failed; no local files were changed"
+git fetch --prune origin || die "git fetch failed; no local files were changed. Проверьте интернет и remote URL: git -C $APP_DIR remote -v"
 new="$(git rev-parse --verify "origin/${branch}^{commit}")" \
     || die "cannot resolve origin/${branch}"
 old="$(git rev-parse HEAD)"
@@ -122,7 +122,7 @@ fi
 check_code() {
     "$PYTHON" -m py_compile app.py webguard.py || return 1
     "$PYTHON" -m unittest discover -s tests || return 1
-    bash -n install.sh deploy.sh || return 1
+    bash -n install.sh deploy.sh menu.sh bootstrap.sh || return 1
     return 0
 }
 
