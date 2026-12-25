@@ -45,6 +45,7 @@ recent = {}
 active, ended = {}, []
 systems, names = {}, {}
 status = {"last_ok": 0, "seq": 0, "map": False}
+fights_cache = {"ts": 0, "raw": b"", "gz": b""}
 
 
 def http(url, data=None, headers=None, timeout=15):
@@ -61,27 +62,45 @@ def excluded(k):
     return bool(k.get("alliances") & EXCLUDE)
 
 
+def safe_return(ret):
+    if not isinstance(ret, str) or not ret.startswith("/") or ret.startswith("//"):
+        return "/"
+    if "\\" in ret or any(ord(ch) < 32 or ord(ch) == 127 for ch in ret):
+        return "/"
+    return ret
+
+
 def parse(msg, now=None):
-    esi, zkb = msg.get("esi") or {}, msg.get("zkb") or {}
-    if not esi or zkb.get("npc"):
+    try:
+        esi, zkb = msg.get("esi") or {}, msg.get("zkb") or {}
+        if not esi or zkb.get("npc"):
+            return None
+        tm = esi.get("killmail_time")
+        if not isinstance(tm, str):
+            return None
+        ts = datetime.fromisoformat(tm.replace("Z", "+00:00")).timestamp()
+        if (time.time() if now is None else now) - ts > KEEP:
+            return None
+        attackers = [p for p in (esi.get("attackers") or []) if isinstance(p, dict)]
+        victim = esi.get("victim") if isinstance(esi.get("victim"), dict) else {}
+        sid = esi.get("solar_system_id")
+        kid = msg.get("killmail_id")
+        if sid is None or kid is None:
+            return None
+        people = [victim] + attackers
+        k = {"id": kid, "system": sid, "ts": ts,
+             "isk": zkb.get("totalValue", 0),
+             "victim": victim.get("character_id"),
+             "vship": victim.get("ship_type_id"),
+             "aships": dict(Counter(p.get("ship_type_id") for p in attackers if p.get("ship_type_id"))),
+             "pilots": {p["character_id"] for p in people if p.get("character_id")},
+             "attackers": {p["character_id"] for p in attackers if p.get("character_id")},
+             "alliances": {p["alliance_id"] for p in people if p.get("alliance_id")}}
+        if excluded(k):
+            return None
+        return k
+    except Exception:
         return None
-    ts = datetime.fromisoformat(esi["killmail_time"].replace("Z", "+00:00")).timestamp()
-    if (time.time() if now is None else now) - ts > KEEP:
-        return None
-    attackers = esi.get("attackers") or []
-    victim = esi.get("victim") or {}
-    people = [victim] + attackers
-    k = {"id": msg["killmail_id"], "system": esi["solar_system_id"], "ts": ts,
-         "isk": zkb.get("totalValue", 0),
-         "victim": victim.get("character_id"),
-         "vship": victim.get("ship_type_id"),
-         "aships": dict(Counter(p.get("ship_type_id") for p in attackers if p.get("ship_type_id"))),
-         "pilots": {p["character_id"] for p in people if p.get("character_id")},
-         "attackers": {p["character_id"] for p in attackers if p.get("character_id")},
-         "alliances": {p["alliance_id"] for p in people if p.get("alliance_id")}}
-    if excluded(k):
-        return None
-    return k
 
 
 def add(k):
@@ -170,28 +189,41 @@ def gangs(now=None):
     now = time.time() if now is None else now
     with lock:
         all_kills = [k for w in recent.values() for k in w.values() if now - k["ts"] <= HEAT_KEEP]
-    groups = []
+    groups, by_pilot, next_gid = {}, {}, 0
     for k in sorted(all_kills, key=lambda k: (k["ts"], k["id"])):
         if not 2 <= len(k["attackers"]) <= GANG_MAX:
             continue
+        gid = next_gid
+        next_gid += 1
         g = {"p": set(k["attackers"]), "k": [k]}
-        hit = [h for h in groups if len(h["p"] & k["attackers"]) >= 2]
-        for h in hit:
-            g["p"] |= h["p"]
-            g["k"] += h["k"]
-            groups.remove(h)
-        changed = True
-        while changed:
-            changed = False
-            for h in list(groups):
-                if len(g["p"] & h["p"]) >= 2:
-                    g["p"] |= h["p"]
-                    g["k"] += h["k"]
-                    groups.remove(h)
-                    changed = True
-        groups.append(g)
+        groups[gid] = g
+        for p in g["p"]:
+            by_pilot.setdefault(p, set()).add(gid)
+        while True:
+            cand = Counter()
+            for p in g["p"]:
+                for other in by_pilot.get(p, ()):
+                    if other != gid:
+                        cand[other] += 1
+            more = [other for other, c in cand.items() if c >= 2]
+            if not more:
+                break
+            for other in more:
+                h = groups.pop(other, None)
+                if not h:
+                    continue
+                for p in h["p"]:
+                    s = by_pilot.get(p)
+                    if s:
+                        s.discard(other)
+                        if not s:
+                            by_pilot.pop(p, None)
+                g["p"] |= h["p"]
+                g["k"] += h["k"]
+                for p in h["p"]:
+                    by_pilot.setdefault(p, set()).add(gid)
     out = []
-    for g in groups:
+    for g in groups.values():
         kills = sorted({k["id"]: k for k in g["k"]}.values(), key=lambda k: (k["ts"], k["id"]))
         if len(kills) < 2 or not GANG_MIN <= len(g["p"]) <= GANG_MAX:
             continue
@@ -226,6 +258,24 @@ def heat_by(now=None):
             if n:
                 out[str(m)].append([s, n, int(newest // 60)])
     return out
+
+
+def build_fights(now=None):
+    now = time.time() if now is None else now
+    ok = now - status["last_ok"] < 120
+    with lock:
+        heat_all = heat_by(now)
+        hw = max(1, HEAT_KEEP // 60)
+        data = {"feed_ok": ok, "rule": [MIN_KILLS, MIN_PILOTS], "window": WINDOW // 60,
+                "gang_rule": [GANG_MIN, GANG_MAX], "gang_window": hw,
+                "exclude": sorted(EXCLUDE),
+                "active": sorted(map(view, active.values()), key=lambda f: -f["kills"]),
+                "ended": [view(f) for f in ended], "gangs": gangs(now),
+                "heat": heat_all.get(str(hw), []), "heat_by": heat_all,
+                "heat_window": hw, "heat_periods": sorted(heat_all, key=int),
+                "names": {s: systems[s] for s in set(recent) | set(active) if s in systems}}
+    raw = json.dumps(data).encode()
+    return {"ts": now, "raw": raw, "gz": gzip.compress(raw, 5)}
 
 
 def load_map():
@@ -420,10 +470,12 @@ def follow():
 
 
 def analyze():
+    global fights_cache
     while True:
         try:
             evaluate()
             resolve()
+            fights_cache = build_fights()
         except Exception as e:
             print("analyze:", e, flush=True)
         time.sleep(10)
@@ -478,6 +530,7 @@ class Web(BaseHTTPRequestHandler):
         self.do_GET()
 
     def do_GET(self):
+        global fights_cache
         u = urlparse(self.path)
         path = u.path
         qs = parse_qs(u.query)
@@ -496,18 +549,15 @@ class Web(BaseHTTPRequestHandler):
                 self.send(fh.read(), "font/woff2", 200, {"Cache-Control": "public, max-age=31536000, immutable"})
             return
         if path == "/api/fights":
-            with lock:
-                heat_all = heat_by(now)
-                hw = max(1, HEAT_KEEP // 60)
-                data = {"feed_ok": ok, "rule": [MIN_KILLS, MIN_PILOTS], "window": WINDOW // 60,
-                        "gang_rule": [GANG_MIN, GANG_MAX], "gang_window": hw,
-                        "exclude": sorted(EXCLUDE),
-                        "active": sorted(map(view, active.values()), key=lambda f: -f["kills"]),
-                        "ended": [view(f) for f in ended], "gangs": gangs(now),
-                        "heat": heat_all.get(str(hw), []), "heat_by": heat_all,
-                        "heat_window": hw, "heat_periods": sorted(heat_all, key=int),
-                        "names": {s: systems[s] for s in set(recent) | set(active) if s in systems}}
-            self.send(json.dumps(data).encode(), "application/json", 200, {"Cache-Control": "no-store"})
+            c = fights_cache
+            if not c["raw"] or now - c["ts"] > 20:
+                c = build_fights(now)
+                fights_cache = c
+            headers = {"Cache-Control": "no-store", "Vary": "Accept-Encoding"}
+            body = c["raw"]
+            if "gzip" in (self.headers.get("Accept-Encoding") or "").lower():
+                body, headers["Content-Encoding"] = c["gz"], "gzip"
+            self.send(body, "application/json", 200, headers)
             return
         if path == "/api/map":
             if map_gz is None:
@@ -548,9 +598,7 @@ class Web(BaseHTTPRequestHandler):
                 self.send(b"SSO disabled", "text/plain", 404)
                 return
             state = secrets.token_urlsafe(24)
-            ret = qs.get("return", ["/"])[0]
-            if not ret.startswith("/") or ret.startswith("//"):
-                ret = "/"
+            ret = safe_return(qs.get("return", ["/"])[0])
             redirect_uri = self.callback_url()
             with lock:
                 auth_states[state] = (now + 600, redirect_uri, ret)
