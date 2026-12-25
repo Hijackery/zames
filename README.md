@@ -10,11 +10,15 @@
 | --- | --- |
 | [![Тёмная тема](docs/screenshots/desktop-dark.webp)](https://raw.githubusercontent.com/Hijackery/zames/main/docs/screenshots/desktop-dark.webp) | [![Очень тёмная тема](docs/screenshots/desktop-deep.webp)](https://raw.githubusercontent.com/Hijackery/zames/main/docs/screenshots/desktop-deep.webp) |
 
+| Раскрытая карточка боя и ползунки фильтров |
+| --- |
+| [![Раскрытая карточка боя с кораблями и ползунки фильтров](docs/screenshots/desktop-details.webp)](https://raw.githubusercontent.com/Hijackery/zames/main/docs/screenshots/desktop-details.webp) |
+
 | Мобильная версия, светлая тема | Мобильная версия, тёмная тема |
 | --- | --- |
 | [![Мобильная версия, светлая тема](docs/screenshots/mobile-light.webp)](https://raw.githubusercontent.com/Hijackery/zames/main/docs/screenshots/mobile-light.webp) | [![Мобильная версия, тёмная тема](docs/screenshots/mobile-dark.webp)](https://raw.githubusercontent.com/Hijackery/zames/main/docs/screenshots/mobile-dark.webp) |
 
-Скриншоты выше кликабельные: нажмите на любой, он откроется в полном размере (1440×900 для десктопа). В браузере масштаб можно увеличить: Ctrl + «плюс» на компьютере или щипок двумя пальцами на телефоне.
+Скриншоты выше кликабельные: нажмите на любой, он откроется в полном размере (1440×900 для десктопа, 1440×1080 для кадра с раскрытой карточкой, 390×1671 для мобильной версии). В браузере масштаб можно увеличить: Ctrl + «плюс» на компьютере или щипок двумя пальцами на телефоне.
 
 ## Что умеет
 
