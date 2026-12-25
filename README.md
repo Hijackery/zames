@@ -79,10 +79,10 @@ sudo ssh -o StrictHostKeyChecking=accept-new -T git@github.com-zames || true
 Клонируйте репозиторий от `root` в `/opt/zames`:
 
 ```sh
-sudo git clone git@github.com-zames:OWNER/REPO.git /opt/zames
+sudo git clone git@github.com-zames:Hijackery/zames.git /opt/zames
 ```
 
-Замените `OWNER/REPO` на реальный приватный репозиторий. Если он уже склонирован в `/opt/zames`, вместо clone выполните `cd /opt/zames && sudo git pull --ff-only`.
+Приватный репозиторий: `Hijackery/zames`. Если он уже склонирован в `/opt/zames`, вместо clone выполните `cd /opt/zames && sudo git pull --ff-only`.
 
 ### 2. Что проверить на сервере перед установкой
 

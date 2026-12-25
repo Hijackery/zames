@@ -461,7 +461,6 @@ def ensure_site(cfg):
 
         new_text = insert_managed_block(original_text or "", block, mode)
         if existed and new_text == original_text:
-            print(f"zames-webguard: site block already present in {target}")
             return 0
 
         backup = backup_config(target) if existed else None
