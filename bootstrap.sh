@@ -52,6 +52,9 @@ done
 
 [ "$(id -u)" -eq 0 ] || die "запустите через sudo: curl -fsSL https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/main/bootstrap.sh | sudo bash"
 [[ "$INSTALL_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]] || die "недопустимый путь установки: $INSTALL_DIR"
+case "/$INSTALL_DIR/" in
+    */../*) die "недопустимый путь установки: $INSTALL_DIR" ;;
+esac
 
 for cmd in git curl; do
     command -v "$cmd" >/dev/null 2>&1 || die "не найдена команда: $cmd (установите: sudo apt install $cmd)"
@@ -70,6 +73,7 @@ if [ -d "$INSTALL_DIR/.git" ]; then
     echo "[bootstrap] репозиторий уже есть: $INSTALL_DIR"
     echo "[bootstrap] запускаю мастер изменения настроек"
     chown -R root:root "$INSTALL_DIR"
+    export ZAMES_INSTALL_DIR="$INSTALL_DIR"
     exec bash "$INSTALL_DIR/install.sh"
 fi
 
@@ -87,4 +91,5 @@ chown -R root:root "$INSTALL_DIR"
 
 echo "[bootstrap] репозиторий готов, запускаю мастер установки"
 echo
+export ZAMES_INSTALL_DIR="$INSTALL_DIR"
 exec bash "$INSTALL_DIR/install.sh"

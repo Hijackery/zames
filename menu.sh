@@ -251,7 +251,7 @@ menu_loop() {
         case "$choice" in
             1) show_status; pause ;;
             2)
-                if ! bash "$APP_DIR/install.sh"; then
+                if ! ZAMES_INSTALL_DIR="$APP_DIR" bash "$APP_DIR/install.sh"; then
                     warn "мастер установки завершился с ошибкой"
                 fi
                 pause
@@ -301,7 +301,7 @@ fi
 case "${1:-}" in
     ""|menu) menu_loop ;;
     status) show_status ;;
-    settings) exec bash "$APP_DIR/install.sh" ;;
+    settings) ZAMES_INSTALL_DIR="$APP_DIR" exec bash "$APP_DIR/install.sh" ;;
     update) exec bash "$APP_DIR/deploy.sh" ;;
     restart) restart_app ;;
     rollback) rollback_app ;;

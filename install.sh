@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 SOURCE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-INSTALL_DIR="/opt/zames"
+INSTALL_DIR="${ZAMES_INSTALL_DIR:-/opt/zames}"
 APP_DIR="$SOURCE_DIR"
 APP_USER="zames"
 ETC_DIR="/etc/zames"
@@ -195,6 +195,9 @@ fi
 if [[ ! "$INSTALL_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
     die "unsupported install path: $INSTALL_DIR"
 fi
+case "/$INSTALL_DIR/" in
+    */../*) die "unsupported install path: $INSTALL_DIR" ;;
+esac
 
 for file in app.py index.html webguard.py install.sh deploy.sh menu.sh systemd/zames.service \
             systemd/zames-web-guard.service systemd/zames-web-guard.timer \
@@ -517,7 +520,14 @@ REMOTE_DEFAULT="https://github.com/Hijackery/zames.git"
 echo
 echo "Обновления забираются из публичного репозитория по HTTPS. Ключи и доступы не нужны."
 hint "Адрес репозитория, из которого брать обновления. Обычно менять не нужно: Enter — по умолчанию."
-ask_value REMOTE_URL "Git remote URL для обновлений" "$REMOTE_DEFAULT"
+while true; do
+    ask_value REMOTE_URL "Git remote URL для обновлений" "$REMOTE_DEFAULT"
+    if [[ "$REMOTE_URL" =~ ^(https://|ssh://|git@)[^[:space:][:cntrl:]]+$ ]]; then
+        break
+    fi
+    echo "Нужен адрес https://, ssh:// или git@ без пробелов."
+    REMOTE_DEFAULT=""
+done
 
 cat <<EOF
 
