@@ -1,0 +1,34 @@
+[Unit]
+Description=Zames - EVE Online battle map
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=zames
+Group=zames
+WorkingDirectory=@APP_DIR@
+EnvironmentFile=/etc/zames/zames.env
+ExecStart=/usr/bin/env HOST=127.0.0.1 PYTHONUNBUFFERED=1 @PYTHON@ -u @APP_DIR@/app.py
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+UMask=0027
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

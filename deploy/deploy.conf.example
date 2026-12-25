@@ -1,0 +1,29 @@
+# /etc/zames/deploy.conf (root:root, 0600). Not passed to the application.
+# Replace CHANGE_ME before running install.sh.
+ZAMES_DOMAIN=CHANGE_ME
+ZAMES_WEB_SERVER=CHANGE_ME
+ZAMES_WEB_CONFIG=/CHANGE_ME
+ZAMES_WEB_SERVICE=CHANGE_ME
+
+# Existing web server examples (choose only the one that matches the server):
+#
+# Caddy (automatic HTTPS):
+# ZAMES_WEB_SERVER=caddy
+# ZAMES_WEB_CONFIG=/etc/caddy/Caddyfile
+# ZAMES_WEB_SERVICE=caddy
+#
+# nginx with a site file included from the main config (dropin):
+# ZAMES_WEB_SERVER=nginx
+# ZAMES_NGINX_MODE=dropin
+# ZAMES_WEB_CONFIG=/etc/nginx/conf.d/zames.conf
+# ZAMES_WEB_SERVICE=nginx
+# ZAMES_TLS_CERT=/etc/letsencrypt/live/example.com/fullchain.pem
+# ZAMES_TLS_KEY=/etc/letsencrypt/live/example.com/privkey.pem
+#
+# nginx when the site must live in the main config (inline inside http{}):
+# ZAMES_WEB_SERVER=nginx
+# ZAMES_NGINX_MODE=inline
+# ZAMES_WEB_CONFIG=/etc/nginx/nginx.conf
+# ZAMES_WEB_SERVICE=nginx
+# ZAMES_TLS_CERT=/etc/letsencrypt/live/example.com/fullchain.pem
+# ZAMES_TLS_KEY=/etc/letsencrypt/live/example.com/privkey.pem

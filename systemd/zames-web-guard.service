@@ -1,0 +1,9 @@
+[Unit]
+Description=Ensure the Zames site block in the existing web server config
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=@PYTHON@ @APP_DIR@/webguard.py
+TimeoutStartSec=120

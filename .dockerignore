@@ -1,0 +1,12 @@
+.git
+.env
+.env.*
+__pycache__
+*.pyc
+tests
+README.md
+deploy.sh
+HANDOFF.md
+zames-agent-prompt.md
+docker-compose.yml
+Caddyfile

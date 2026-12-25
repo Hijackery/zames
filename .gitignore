@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+.pytest_cache/
+.backup/
+.playwright-mcp/
+.freebuff/
+.DS_Store
+HANDOFF.md
+zames-agent-prompt.md
+PROMPT_NEXT_SESSION.md
