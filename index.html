@@ -125,6 +125,7 @@ h1{margin:0;font:700 18px/1 var(--narrow);letter-spacing:.09em;text-transform:up
 @starting-style{.tip:not([hidden]){opacity:0;transform:translateY(-3px)}}
 .sidebar{display:flex;flex-direction:column;min-height:0;background:var(--panel);border-left:1px solid var(--line)}
 .side-top{flex:0 1 auto;min-height:0;overflow-y:auto;scrollbar-width:thin;display:flex;flex-direction:column;gap:10px;padding:14px 14px 12px;border-bottom:1px solid var(--line)}
+.side-top>*{flex:0 0 auto}
 .stats-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .help-btn{width:22px;height:22px;display:grid;place-items:center;padding:0;border:1px solid var(--line2);background:none;color:var(--dim);font:700 12px/1 var(--mono)}
 .help-btn:hover,.help-btn[aria-expanded=true]{color:var(--accent);border-color:var(--accent);background:var(--accent-dim)}
@@ -823,24 +824,24 @@ function cardMore(o){
     </div><div class="card-links"><a class="zk-link" href="${url}" target="_blank" rel="noopener noreferrer">Открыть на zKillboard ↗</a><span class="card-hint">клик по названию — zKillboard</span></div></div></div>`;
 }
 function cardFight(f){
-  const s=info(f.system_id),bars=f.bars||[],mx=Math.max(1,...bars);
+  const sid=+f.system_id||0,s=info(sid),bars=f.bars||[],mx=Math.max(1,...bars);
   const spark=bars.map(v=>`<i style="height:${Math.max(8,Math.round(v/mx*100))}%"></i>`).join('');
   const tr=f.trend>2?['up','разгорается']:f.trend<-2?['down','затухает']:['','идёт ровно'];
-  const key='f'+f.system_id,sel=selected===f.system_id,open=expandedKey===key;
-  return `<div class="card${sel?' is-selected':''}${open?' is-open':''}" role="button" tabindex="0" aria-expanded="${open}" aria-pressed="${sel}" data-id="${f.system_id}" data-key="${key}">
-    <span class="card-head"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><a class="card-name card-zk" href="${zkUrl(f.system_id)}" target="_blank" rel="noopener noreferrer" title="Открыть ${esc(s.name)} на zKillboard">${esc(s.name)}</a><span class="card-region">${esc(s.region||'')}</span><span class="card-caret" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span></span>
+  const key='f'+sid,sel=selected===sid,open=expandedKey===key;
+  return `<div class="card${sel?' is-selected':''}${open?' is-open':''}" role="button" tabindex="0" aria-expanded="${open}" aria-pressed="${sel}" data-id="${sid}" data-key="${key}">
+    <span class="card-head"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><a class="card-name card-zk" href="${zkUrl(sid)}" target="_blank" rel="noopener noreferrer" title="Открыть ${esc(s.name)} на zKillboard">${esc(s.name)}</a><span class="card-region">${esc(s.region||'')}</span><span class="card-caret" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span></span>
     <span class="card-meta"><span><b>${f.pilots}</b> ${plural(f.pilots,'пилот','пилота','пилотов')}</span><span><b>${f.kills}</b> ${plural(f.kills,'потеря','потери','потерь')}</span><span><b>${isk(f.isk)}</b> ISK</span><span class="trend ${tr[0]}">${tr[1]}</span></span>
     <span class="card-sub"><span class="card-allies">${allies(f.alliances)||'&nbsp;'}</span><span class="spark" aria-hidden="true">${spark}</span></span>
     ${cardMore(f)}
   </div>`;
 }
 function cardGang(q){
-  const s=info(q.system_id);
+  const sid=+q.system_id||0,s=info(sid);
   const ago=q.ago<=0?'только что':q.ago+' мин назад';
   const trail=q.trail&&q.trail.length>1?`${q.trail.length} ${plural(q.trail.length,'система','системы','систем')}`:'';
-  const key='g'+q.system_id,sel=selected===q.system_id,open=expandedKey===key;
-  return `<div class="card gang${sel?' is-selected':''}${open?' is-open':''}" role="button" tabindex="0" aria-expanded="${open}" aria-pressed="${sel}" data-id="${q.system_id}" data-key="${key}">
-    <span class="card-head"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><a class="card-name card-zk" href="${zkUrl(q.system_id)}" target="_blank" rel="noopener noreferrer" title="Открыть ${esc(s.name)} на zKillboard">${esc(s.name)}</a><span class="card-region">${esc(s.region||'')}</span><span class="card-caret" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span></span>
+  const key='g'+sid,sel=selected===sid,open=expandedKey===key;
+  return `<div class="card gang${sel?' is-selected':''}${open?' is-open':''}" role="button" tabindex="0" aria-expanded="${open}" aria-pressed="${sel}" data-id="${sid}" data-key="${key}">
+    <span class="card-head"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><a class="card-name card-zk" href="${zkUrl(sid)}" target="_blank" rel="noopener noreferrer" title="Открыть ${esc(s.name)} на zKillboard">${esc(s.name)}</a><span class="card-region">${esc(s.region||'')}</span><span class="card-caret" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span></span>
     <span class="card-meta"><span><b>${q.pilots}</b> ${plural(q.pilots,'пилот','пилота','пилотов')}</span><span><b>${q.kills}</b> ${plural(q.kills,'килл','килла','киллов')}</span><span><b>${isk(q.isk)}</b> ISK</span><span class="trend">${ago}</span></span>
     <span class="card-sub"><span class="card-allies">${allies(q.alliances)||'&nbsp;'}</span><span class="trail-count">${trail}</span></span>
     ${cardMore(q)}
