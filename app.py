@@ -74,6 +74,8 @@ def parse(msg, now=None):
     k = {"id": msg["killmail_id"], "system": esi["solar_system_id"], "ts": ts,
          "isk": zkb.get("totalValue", 0),
          "victim": victim.get("character_id"),
+         "vship": victim.get("ship_type_id"),
+         "aships": dict(Counter(p.get("ship_type_id") for p in attackers if p.get("ship_type_id"))),
          "pilots": {p["character_id"] for p in people if p.get("character_id")},
          "attackers": {p["character_id"] for p in attackers if p.get("character_id")},
          "alliances": {p["alliance_id"] for p in people if p.get("alliance_id")}}
@@ -112,20 +114,37 @@ def evaluate(now=None):
 
 
 def resolve():
+    aids, tids = set(), set()
     with lock:
-        fights = list(active.values()) + list(ended)
-        aids = {a for f in fights for k in f["kills"].values() for a in k["alliances"]}
-        aids |= {a for w in recent.values() for k in w.values() for a in k["alliances"]}
+        kills = [k for f in list(active.values()) + list(ended) for k in f["kills"].values()]
+        kills += [k for w in recent.values() for k in w.values()]
+        for k in kills:
+            aids |= k["alliances"]
+            if k.get("vship"):
+                tids.add(k["vship"])
+            tids.update((k.get("aships") or {}).keys())
         aids -= names.keys()
-    if not aids:
-        return
-    try:
-        got = http(f"{ESI}/universe/names/", json.dumps(sorted(aids)[:1000]).encode())
-        with lock:
-            for n in got:
-                names[n["id"]] = n["name"]
-    except Exception as e:
-        print("ESI:", e, flush=True)
+        tids -= names.keys()
+    for ids in (aids, tids):
+        if not ids:
+            continue
+        try:
+            got = http(f"{ESI}/universe/names/", json.dumps(sorted(ids)[:1000]).encode())
+            with lock:
+                for n in got:
+                    names[n["id"]] = n["name"]
+        except Exception as e:
+            print("ESI:", e, flush=True)
+
+
+def ships(kills):
+    lost, used = Counter(), Counter()
+    for k in kills:
+        if k.get("vship"):
+            lost[k["vship"]] += 1
+        used.update(k.get("aships") or {})
+    pack = lambda c, n: [{"id": t, "name": names.get(t, str(t)), "n": c} for t, c in c.most_common(n)]
+    return {"lost": pack(lost, 8), "used": pack(used, 10)}
 
 
 def view(f):
@@ -144,7 +163,7 @@ def view(f):
             "minutes": int((now - min(k["ts"] for k in kills)) // 60),
             "trend": sum(bars[10:]) - sum(bars[5:10]),
             "alliances": [{"id": a, "name": names.get(a, "…")} for a, _ in top],
-            "ended": f.get("ended")}
+            "ships": ships(kills), "ended": f.get("ended")}
 
 
 def gangs(now=None):
@@ -184,6 +203,7 @@ def gangs(now=None):
         out.append({"system_id": trail[-1], "trail": trail, "kills": len(kills),
                     "pilots": len(g["p"]), "isk": sum(k["isk"] for k in kills),
                     "ago": int((now - kills[-1]["ts"]) // 60),
+                    "ships": ships(kills),
                     "alliances": [{"id": a, "name": names.get(a, "…")} for a, _ in top]})
     return sorted(out, key=lambda g: (g["ago"], -g["kills"]))[:30]
 
