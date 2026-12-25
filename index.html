@@ -66,9 +66,9 @@ button{cursor:pointer}
 .app.is-stale .side-foot #updated{color:var(--hot)}
 .topbar{flex:none;min-height:60px;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:8px 16px;background:var(--panel);border-bottom:1px solid var(--line);position:relative;z-index:6}
 .brand{display:flex;align-items:center;gap:12px;min-width:0}
-.brand-mark{width:36px;height:36px;flex:none;position:relative;display:grid;place-items:center;background:var(--panel2);border:1px solid var(--line2);clip-path:polygon(0 0,calc(100% - 9px) 0,100% 9px,100% 100%,9px 100%,0 calc(100% - 9px))}
-.brand-mark img{width:26px;height:26px;object-fit:contain;display:block}
-.brand-fallback{font:700 14px/1 var(--mono);color:var(--accent);letter-spacing:.04em}
+.brand-mark{width:36px;height:36px;flex:none;position:relative;display:grid;place-items:center;background:#0a182b;border:1px solid var(--line2);clip-path:polygon(0 0,calc(100% - 9px) 0,100% 9px,100% 100%,9px 100%,0 calc(100% - 9px))}
+.brand-mark img{width:26px;height:26px;object-fit:contain;display:block;filter:none}
+.brand-fallback{font:700 14px/1 var(--mono);color:#6fd3f2;letter-spacing:.04em}
 .brand-text{min-width:0}
 h1{margin:0;font:700 18px/1 var(--narrow);letter-spacing:.09em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .brand-sub{margin:4px 0 0;font-size:12px;color:var(--dim);letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -121,6 +121,8 @@ h1{margin:0;font:700 18px/1 var(--narrow);letter-spacing:.09em;text-transform:up
 .lg-gang{width:16px;height:2px;background:var(--gang);border-radius:0}
 .lg-you{width:8px;height:8px;border:2px solid var(--you);border-radius:50%;background:none}
 .tip{position:absolute;z-index:5;pointer-events:none;padding:7px 10px;border:1px solid var(--line2);background:var(--tip-bg);color:var(--fg);font:12px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-width:min(360px,calc(100% - 8px));box-shadow:0 6px 18px rgba(0,0,0,.25)}
+.tip{opacity:1;transition:opacity .14s ease,transform .14s cubic-bezier(.23,1,.32,1)}
+@starting-style{.tip:not([hidden]){opacity:0;transform:translateY(-3px)}}
 .sidebar{display:flex;flex-direction:column;min-height:0;background:var(--panel);border-left:1px solid var(--line)}
 .side-top{flex:none;display:flex;flex-direction:column;gap:10px;padding:14px 14px 12px;border-bottom:1px solid var(--line)}
 .stats-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
@@ -165,6 +167,25 @@ h1{margin:0;font:700 18px/1 var(--narrow);letter-spacing:.09em;text-transform:up
 .origin-chip .chip-x:hover{color:var(--hot);border-color:var(--hot)}
 .origin-chip .chip-x svg{width:10px;height:10px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
 .filters{display:flex;flex-direction:column;gap:7px}
+.adv-toggle{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:6px 9px;border:1px solid var(--line);background:var(--panel2);color:var(--dim);font-size:12px;text-align:left}
+.adv-toggle:hover{color:var(--fg);border-color:var(--line2)}
+.adv-toggle[aria-expanded=true]{color:var(--accent);border-color:var(--accent);background:var(--accent-dim)}
+.adv-toggle b{margin-left:5px;padding:1px 5px;border:1px solid currentColor;font:600 10px/1.3 var(--mono);color:var(--accent)}
+.adv-toggle svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;transition:transform .24s cubic-bezier(.23,1,.32,1)}
+.adv-toggle[aria-expanded=true] svg{transform:rotate(180deg)}
+.adv-wrap{display:grid;grid-template-rows:0fr;transition:grid-template-rows .26s cubic-bezier(.23,1,.32,1)}
+.adv-wrap.open{grid-template-rows:1fr}
+.adv-inner{overflow:hidden;min-height:0}
+.adv-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding-top:8px}
+.adv-field{display:flex;flex-direction:column;gap:4px;min-width:0}
+.adv-field.full{grid-column:1/-1}
+.adv-field label{font-size:11px;color:var(--dim);letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.adv-field input,.adv-field select{width:100%;min-height:30px;padding:4px 7px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font-family:var(--mono);font-size:12px}
+.adv-field select{font-family:var(--sans)}
+.adv-field input:focus,.adv-field select:focus{border-color:var(--accent)}
+.adv-field input:disabled,.adv-field select:disabled{opacity:.5}
+.adv-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:8px}
+.adv-count{font-size:11px;color:var(--dim)}
 .seg{display:flex;border:1px solid var(--line);background:var(--panel2)}
 .seg button{flex:1;min-width:0;padding:6px 4px;border:0;border-right:1px solid var(--line);background:none;color:var(--dim);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .seg button:last-child{border-right:0}
@@ -261,9 +282,24 @@ h1{margin:0;font:700 18px/1 var(--narrow);letter-spacing:.09em;text-transform:up
   .logout{display:none}
   .card-region{display:none}
 }
+@keyframes cardIn{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
+@keyframes statBump{0%{transform:scale(1)}35%{transform:scale(1.15)}100%{transform:scale(1)}}
+@keyframes softPulse{0%,100%{opacity:.45}50%{opacity:1}}
+@media(prefers-reduced-motion:no-preference){
+  .card.card-in{animation:cardIn .26s cubic-bezier(.23,1,.32,1) backwards}
+  .stat b{transform-origin:left center}
+  .stat b.bump{animation:statBump .34s cubic-bezier(.23,1,.32,1)}
+  .feed-pill[data-state=wait] i{animation:softPulse 1.3s ease-in-out infinite}
+  .seg button,.theme-switch button,.map-tools button,.ghost-btn,.adv-toggle,.retry-btn,.help-btn,.auth-btn,.pilot-btn{transition:transform .12s ease,color .15s ease,background-color .15s ease,border-color .15s ease,box-shadow .15s ease}
+  .seg button:active,.theme-switch button:active,.map-tools button:active,.ghost-btn:active,.adv-toggle:active,.retry-btn:active,.help-btn:active,.auth-btn:active,.pilot-btn:active{transform:scale(.96)}
+}
+html.theme-fade,html.theme-fade *{transition:background-color .28s ease,color .28s ease,border-color .28s ease,box-shadow .28s ease!important}
 @media(prefers-reduced-motion:reduce){
   .suggest{transition:opacity .12s ease}
   @starting-style{.suggest:not([hidden]){transform:none}}
+  .tip{transition:opacity .12s ease}
+  .adv-wrap{transition:none}
+  html.theme-fade,html.theme-fade *{transition:none!important}
 }
 </style>
 </head>
@@ -331,7 +367,7 @@ h1{margin:0;font:700 18px/1 var(--narrow);letter-spacing:.09em;text-transform:up
             <label for="radius">Не дальше</label>
             <input id="radius" type="number" min="1" max="60" inputmode="numeric" placeholder="∞" disabled aria-label="Не дальше N прыжков">
             <label for="radius">прыжков</label>
-            <button type="button" class="ghost-btn" id="clearFilter" hidden>Сбросить</button>
+            <button type="button" class="ghost-btn" id="clearFilter" hidden>Сбросить всё</button>
           </div>
           <div class="origin-chip" id="originChip" hidden></div>
         </div>
@@ -342,10 +378,49 @@ h1{margin:0;font:700 18px/1 var(--narrow);letter-spacing:.09em;text-transform:up
             <button type="button" data-kind="gang" aria-pressed="false">Ганги</button>
           </div>
           <div class="seg" id="secTabs" role="group" aria-label="Безопасность систем">
-            <button type="button" data-sec="all" aria-pressed="true">Везде</button>
+            <button type="button" data-sec="all" aria-pressed="true" title="Любая безопасность">Везде</button>
             <button type="button" data-sec="high" aria-pressed="false">Высокий</button>
             <button type="button" data-sec="low" aria-pressed="false">Низкий</button>
             <button type="button" data-sec="null" aria-pressed="false">Нулевой</button>
+          </div>
+          <button type="button" class="adv-toggle" id="advToggle" aria-expanded="false" aria-controls="advPanel">
+            <span>Ещё фильтры <b id="advCount" hidden>0</b></span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div class="adv-wrap" id="advPanel">
+            <div class="adv-inner">
+              <div class="adv-grid">
+                <div class="adv-field">
+                  <label for="fPilots">Мин. пилотов</label>
+                  <input id="fPilots" type="number" min="0" max="999" inputmode="numeric" placeholder="0" aria-label="Минимум пилотов">
+                </div>
+                <div class="adv-field">
+                  <label for="fKills">Мин. потерь</label>
+                  <input id="fKills" type="number" min="0" max="999" inputmode="numeric" placeholder="0" aria-label="Минимум потерь">
+                </div>
+                <div class="adv-field">
+                  <label for="fIsk">Мин. ущерб</label>
+                  <select id="fIsk" aria-label="Минимальный ущерб">
+                    <option value="0">любой</option>
+                    <option value="100000000">от 100 млн</option>
+                    <option value="1000000000">от 1 млрд</option>
+                    <option value="10000000000">от 10 млрд</option>
+                    <option value="100000000000">от 100 млрд</option>
+                  </select>
+                </div>
+                <div class="adv-field">
+                  <label for="fRegion">Регион</label>
+                  <select id="fRegion" aria-label="Регион"><option value="">все</option></select>
+                </div>
+                <div class="adv-field full">
+                  <label for="fAlly">Альянс</label>
+                  <input id="fAlly" type="search" placeholder="название, например DarkSide" autocomplete="off" spellcheck="false" aria-label="Фильтр по альянсу">
+                </div>
+              </div>
+              <div class="adv-foot">
+                <span class="adv-count" id="fShown">Фильтры не заданы</span>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -363,6 +438,7 @@ const MONO='"SFMono-Regular",Consolas,"Liberation Mono",monospace';
 const $=id=>document.getElementById(id);
 const cv=$('map'),g=cv.getContext('2d'),tip=$('tip');
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+const reduceMotion=()=>!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pluralRules=new Intl.PluralRules('ru');
 function plural(n,one,few,many){const c=pluralRules.select(Math.abs(n));return c==='one'?one:c==='few'?few:many}
@@ -371,7 +447,9 @@ function isWormholeRegion(r){return /^[A-Z]-R\d{5}$/.test(r)||/^[A-Z0-9]{3,4}-[A
 let sys=new Map(),gatePts=null,adj=new Map(),regions=[];
 let st={loaded:false,error:false,active:[],gangs:[],heat:[],names:{},ended:[],rule:[10,20],gang_rule:[3,40],feed_ok:false};
 let view={k:1,x:0,y:0},anim=null,raf=0;
-let kind='all',sec='all';
+let kind='all',secSet=new Set();
+const adv={pilots:0,kills:0,isk:0,region:'',ally:''};
+let seenCards=new Set(),themeFadeT=null;
 let origin=null,radius=0,dist=null,selected=null,hover=null;
 let meFlew=false,pendingFly=null,fitted=false;
 let C={},blobHot=null,blobGang=null;
@@ -383,7 +461,7 @@ let urlRestored=false,restoringUrl=false;
 
 const params=new URLSearchParams(location.search);
 const loginFlag=params.get('login');
-const initialParams={o:params.get('o'),r:params.get('r'),s:params.get('s'),k:params.get('k'),sec:params.get('sec')};
+const initialParams={o:params.get('o'),r:params.get('r'),s:params.get('s'),k:params.get('k'),sec:params.get('sec'),mp:params.get('mp'),mk:params.get('mk'),mi:params.get('mi'),rg:params.get('rg'),al:params.get('al')};
 if(params.has('login')) history.replaceState(null,'',location.pathname);
 
 function info(id){
@@ -403,15 +481,33 @@ function filterActive(){return !!(origin&&radius>0&&dist)}
 function inRadius(id){if(!filterActive())return true;const d=dist.get(+id);return d!=null&&d<=radius}
 function ok(id){
   const s=info(id);
-  if(sec!=='all'){
-    const v=s.sec;
-    if(v==null) return false;
-    if(sec==='high'&&!(v>=.45)) return false;
-    if(sec==='low'&&!(v>0&&v<.45)) return false;
-    if(sec==='null'&&!(v<=0)) return false;
-  }
+  if(secSet.size&&!secSet.has(secClass(s.sec))) return false;
+  if(adv.region&&(s.region||'')!==adv.region) return false;
   return inRadius(id);
 }
+function eventOk(o){
+  if(o.pilots<adv.pilots||o.kills<adv.kills) return false;
+  if(adv.isk&&(o.isk||0)<adv.isk) return false;
+  if(adv.ally){
+    const q=adv.ally.trim().toLowerCase();
+    if(q&&!(o.alliances||[]).some(a=>String((a&&a.name)||'').toLowerCase().includes(q))) return false;
+  }
+  return ok(o.system_id);
+}
+function activeFilterCount(){
+  let n=0;
+  if(kind!=='all') n++;
+  n+=secSet.size;
+  if(origin&&radius>0) n++;
+  if(adv.pilots>0) n++;
+  if(adv.kills>0) n++;
+  if(adv.isk>0) n++;
+  if(adv.region) n++;
+  if(adv.ally.trim()) n++;
+  return n;
+}
+function anyFilterActive(){return activeFilterCount()>0}
+function pulsePhase(id){if(reduceMotion()) return 0;return (Math.sin(performance.now()/720+(+id%9)*0.85)+1)/2}
 
 function rgba(hex,a){
   let h=String(hex||'').trim().replace('#','');
@@ -521,7 +617,7 @@ function draw(){
   if(kind!=='fight'){
     g.lineJoin='round';g.lineCap='round';
     for(const q of st.gangs){
-      if(!ok(q.system_id)) continue;
+      if(!eventOk(q)) continue;
       const pts=[];
       for(const id of q.trail){const s=sys.get(id);if(s)pts.push([s.x*k+x0,s.y*k+y0])}
       if(!pts.length) continue;
@@ -534,15 +630,16 @@ function draw(){
   }
   if(kind!=='gang'){
     for(const f of st.active){
-      if(!ok(f.system_id)) continue;
+      if(!eventOk(f)) continue;
       const s=sys.get(f.system_id);if(!s) continue;
       const x=s.x*k+x0,y=s.y*k+y0;
       if(x<-50||x>w+50||y<-50||y>h+50) continue;
-      const rr=13+Math.sqrt(f.kills)*2.2;
-      g.strokeStyle=C.hot;g.lineWidth=1.7;g.globalAlpha=.92;
+      const ph=pulsePhase(f.system_id);
+      const rr=13+Math.sqrt(f.kills)*2.2+ph*1.6;
+      g.strokeStyle=C.hot;g.lineWidth=1.7;g.globalAlpha=.94-ph*.2;
       g.beginPath();g.arc(x,y,rr,0,Math.PI*2);g.stroke();
-      g.globalAlpha=.32;g.lineWidth=1;
-      g.beginPath();g.arc(x,y,rr+5,0,Math.PI*2);g.stroke();
+      g.globalAlpha=.24+ph*.24;g.lineWidth=1;
+      g.beginPath();g.arc(x,y,rr+5+ph*3,0,Math.PI*2);g.stroke();
       g.globalAlpha=1;
       const label=`${s.name} · ${f.pilots}`;
       g.font='600 11px '+MONO;
@@ -574,8 +671,8 @@ function draw(){
     if(origin) prio.set(+origin,0);
     if(selected) prio.set(+selected,0);
     if(hover!=null) prio.set(+hover,0);
-    if(kind!=='gang') for(const f of st.active){if(ok(f.system_id)&&!prio.has(+f.system_id)) prio.set(+f.system_id,1)}
-    if(kind!=='fight') for(const q of st.gangs){if(ok(q.system_id)&&!prio.has(+q.system_id)) prio.set(+q.system_id,1)}
+    if(kind!=='gang') for(const f of st.active){if(eventOk(f)&&!prio.has(+f.system_id)) prio.set(+f.system_id,1)}
+    if(kind!=='fight') for(const q of st.gangs){if(eventOk(q)&&!prio.has(+q.system_id)) prio.set(+q.system_id,1)}
     const labels=[];
     for(const s of sys.values()){
       if(fa&&!inRadius(s.id)) continue;
@@ -682,15 +779,16 @@ function cardGang(q){
   </button>`;
 }
 function panel(){
+  syncFilterUi();
   document.querySelectorAll('[data-kind]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.kind===kind));
-  document.querySelectorAll('[data-sec]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.sec===sec));
-  const fights=kind==='gang'?[]:(st.active||[]).filter(f=>ok(f.system_id));
-  const gangs=kind==='fight'?[]:(st.gangs||[]).filter(q=>ok(q.system_id));
+  document.querySelectorAll('[data-sec]').forEach(b=>{const v=b.dataset.sec;b.setAttribute('aria-pressed',v==='all'?String(secSet.size===0):String(secSet.has(v)))});
+  const fights=kind==='gang'?[]:(st.active||[]).filter(f=>eventOk(f));
+  const gangs=kind==='fight'?[]:(st.gangs||[]).filter(q=>eventOk(q));
   const heatOk=kind==='gang'?[]:(st.heat||[]).filter(h=>ok(h[0]));
   const kills=heatOk.reduce((a,b)=>a+b[1],0);
-  $('statFights').textContent=fights.length;
-  $('statGangs').textContent=gangs.length;
-  $('statKills').textContent=kills;
+  setStat('statFights',fights.length);
+  setStat('statGangs',gangs.length);
+  setStat('statKills',kills);
   $('statFightsLabel').textContent=plural(fights.length,'крупный бой','крупных боя','крупных боёв');
   $('statGangsLabel').textContent=plural(gangs.length,'ганг рядом','ганга рядом','гангов рядом');
   $('statKillsLabel').textContent=plural(kills,'потеря / 30 мин','потери / 30 мин','потерь / 30 мин');
@@ -728,13 +826,21 @@ function panel(){
            (gangs.length?(sections?'<div class="list-sec">Ганги</div>':'')+gangs.map(cardGang).join(''):'');
     }else{
       const gr=st.gang_rule||[3,40];
-      html=`<div class="state"><b>Ничего не найдено</b><span>Бой — от ${st.rule[0]} потерь и ${st.rule[1]} пилотов за ${st.window||15} минут.<br>Ганг — ${gr[0]}–${gr[1]} пилотов с общими киллами за ${st.gang_window||30} минут.</span>${filterActive()?'<span>Увеличьте радиус или сбросьте фильтр.</span>':''}</div>`;
+      html=`<div class="state"><b>Ничего не найдено</b><span>Бой — от ${st.rule[0]} потерь и ${st.rule[1]} пилотов за ${st.window||15} минут.<br>Ганг — ${gr[0]}–${gr[1]} пилотов с общими киллами за ${st.gang_window||30} минут.</span>${anyFilterActive()?'<span>Ослабьте или сбросьте фильтры.</span>':''}</div>`;
     }
   }
   const list=$('list'),ae=document.activeElement;
   const focusId=ae&&ae.classList&&ae.classList.contains('card')&&list.contains(ae)?ae.dataset.id:null;
   const scrollTop=list.scrollTop;
   list.innerHTML=html;
+  const cards=[...list.querySelectorAll('.card')],keys=new Set();
+  let freshIdx=0;
+  for(const el of cards){
+    const key=(el.classList.contains('gang')?'g':'f')+el.dataset.id;
+    keys.add(key);
+    if(!seenCards.has(key)){el.classList.add('card-in');el.style.animationDelay=Math.min(freshIdx++,10)*24+'ms'}
+  }
+  seenCards=keys;
   if(focusId){
     const el=list.querySelector(`.card[data-id="${focusId}"]`);
     if(el) el.focus({preventScroll:true});
@@ -769,13 +875,50 @@ function renderAuth(){
   updateLegend();
 }
 
+function setStat(id,value){
+  const el=$(id),s=String(value);
+  if(el.textContent!==s){el.textContent=s;if(!reduceMotion()){el.classList.remove('bump');void el.offsetWidth;el.classList.add('bump')}}
+}
+function renderRegionOptions(){
+  const sel=$('fRegion');if(!sel) return;
+  const names=new Set();
+  for(const rg of regions){if(rg&&rg.name) names.add(rg.name)}
+  for(const n of Object.values(st.names||{})){if(n&&n.region) names.add(n.region)}
+  if(adv.region) names.add(adv.region);
+  const list=[...names].filter(Boolean).sort((a,b)=>a.localeCompare(b,'ru'));
+  sel.innerHTML='<option value="">все</option>'+list.map(r=>`<option value="${esc(r)}">${esc(r)}</option>`).join('');
+  sel.value=adv.region;
+}
+function syncAdvInputs(){
+  if($('fPilots')) $('fPilots').value=adv.pilots?String(adv.pilots):'';
+  if($('fKills')) $('fKills').value=adv.kills?String(adv.kills):'';
+  if($('fIsk')) $('fIsk').value=String(adv.isk||0);
+  if($('fAlly')) $('fAlly').value=adv.ally;
+  renderRegionOptions();
+}
+function syncFilterUi(){
+  const n=activeFilterCount(),badge=$('advCount');
+  if(badge){badge.textContent=String(n);badge.hidden=n===0}
+  const clear=$('clearFilter');
+  if(clear) clear.hidden=n===0;
+  const shown=$('fShown');
+  if(shown) shown.textContent=n===0?'Фильтры не заданы':(n===1?'Активен 1 фильтр':`Активно фильтров: ${n}`);
+}
 function updateOriginChip(){
   const chip=$('originChip'),badge=$('filterBadge'),clear=$('clearFilter'),rad=$('radius');
   rad.disabled=!origin;
-  if(!origin){chip.hidden=true;badge.hidden=true;clear.hidden=true;return}
+  syncFilterUi();
+  if(!origin){
+    chip.hidden=true;
+    const n=activeFilterCount();
+    badge.hidden=n===0;
+    if(n) badge.textContent=`Фильтров: ${n}`;
+    clear.hidden=n===0;
+    return;
+  }
   const s=info(origin);
   const rtxt=radius>0?`не дальше ${radius} ${plural(radius,'прыжка','прыжков','прыжков')}`:'вся карта';
-  chip.hidden=false;clear.hidden=false;
+  chip.hidden=false;clear.hidden=!anyFilterActive();
   chip.innerHTML=`<span>Отсчёт:</span><b>${esc(s.name)}</b><span>· ${esc(secText(s.sec))} · ${rtxt}</span><button type="button" class="chip-x" data-clear-origin aria-label="Сбросить точку отсчёта" title="Сбросить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>`;
   badge.hidden=false;badge.textContent=`${s.name} · ${radius>0?'≤ '+radius+' пр.':'вся карта'}`;
 }
@@ -835,6 +978,9 @@ function applyRadius(){
 }
 function clearFilter(){
   origin=null;radius=0;dist=null;selected=null;search.value='';radiusEl.value='';hideSuggest();
+  kind='all';secSet.clear();
+  adv.pilots=0;adv.kills=0;adv.isk=0;adv.region='';adv.ally='';
+  syncAdvInputs();
   updateOriginChip();panel();requestDraw();syncUrl();
 }
 function syncUrl(){
@@ -844,14 +990,29 @@ function syncUrl(){
   if(radius>0) q.set('r',String(radius));
   if(selected) q.set('s',String(selected));
   if(kind!=='all') q.set('k',kind);
-  if(sec!=='all') q.set('sec',sec);
+  if(secSet.size) q.set('sec',[...secSet].join(','));
+  if(adv.pilots) q.set('mp',String(adv.pilots));
+  if(adv.kills) q.set('mk',String(adv.kills));
+  if(adv.isk) q.set('mi',String(adv.isk));
+  if(adv.region) q.set('rg',adv.region);
+  if(adv.ally.trim()) q.set('al',adv.ally.trim());
   const qs=q.toString();
   try{history.replaceState(null,'',location.pathname+(qs?'?'+qs:''))}catch(e){}
 }
 function applyUrlState(){
   restoringUrl=true;
   if(['all','fight','gang'].includes(initialParams.k)) kind=initialParams.k;
-  if(['all','high','low','null'].includes(initialParams.sec)) sec=initialParams.sec;
+  secSet=new Set();
+  if(initialParams.sec&&!String(initialParams.sec).includes('all')){
+    for(const s of String(initialParams.sec).split(',')){if(['high','low','null'].includes(s)) secSet.add(s)}
+  }
+  const mp=parseInt(initialParams.mp,10);adv.pilots=Number.isFinite(mp)&&mp>0?Math.min(mp,9999):0;
+  const mk=parseInt(initialParams.mk,10);adv.kills=Number.isFinite(mk)&&mk>0?Math.min(mk,9999):0;
+  const mi=parseFloat(initialParams.mi);adv.isk=[100000000,1000000000,10000000000,100000000000].includes(mi)?mi:0;
+  adv.region=initialParams.rg||'';
+  adv.ally=String(initialParams.al||'').slice(0,60);
+  syncAdvInputs();
+  if(adv.pilots||adv.kills||adv.isk||adv.region||adv.ally.trim()) setAdvOpen(true);
   const o=parseInt(initialParams.o,10);
   if(Number.isFinite(o)&&sys.has(o)){
     origin=o;const s=sys.get(o);search.value=s.name;
@@ -866,7 +1027,7 @@ function applyUrlState(){
 }
 function renderHelp(){
   const r=st.rule||[10,20],gr=st.gang_rule||[3,40],win=st.window||15,gwin=st.gang_window||30;
-  $('helpBox').innerHTML=`<b>Крупный бой</b> — от ${r[0]} потерь и ${r[1]} пилотов за ${win} мин.<br><b>Ганг</b> — ${gr[0]}–${gr[1]} пилотов с общими киллами за ${gwin} мин.<br>Кольцо — активный бой, его размер растёт с числом потерь; пятно — потери за 30 минут; линия — путь ганга.<br>Секьюрити: ≥0,45 — высокий, 0–0,45 — низкий, ≤0 — нулевой.<br>«Рядом» — в выбранном радиусе; без точки отсчёта — вся карта.`;
+  $('helpBox').innerHTML=`<b>Крупный бой</b> — от ${r[0]} потерь и ${r[1]} пилотов за ${win} мин.<br><b>Ганг</b> — ${gr[0]}–${gr[1]} пилотов с общими киллами за ${gwin} мин.<br>Кольцо — активный бой, его размер растёт с числом потерь; пятно — потери за 30 минут; линия — путь ганга.<br>Секьюрити: ≥0,45 — высокий, 0–0,45 — низкий, ≤0 — нулевой.<br>«Рядом» — в выбранном радиусе; без точки отсчёта — вся карта.<br>Фильтры: тип, безопасность (можно несколько), радиус, порог пилотов/потерь/ISK, регион и альянс.`;
 }
 function setHelp(open){
   const box=$('helpBox'),btn=$('helpBtn');
@@ -889,6 +1050,20 @@ search.addEventListener('keydown',e=>{
 suggestEl.addEventListener('click',e=>{const b=e.target.closest('[data-sug]');if(b) pickOrigin(b.dataset.sug)});
 radiusEl.addEventListener('input',applyRadius);
 $('clearFilter').addEventListener('click',clearFilter);
+const advToggle=$('advToggle'),advPanel=$('advPanel');
+function setAdvOpen(open){advPanel.classList.toggle('open',open);advToggle.setAttribute('aria-expanded',String(open))}
+advToggle.addEventListener('click',()=>setAdvOpen(!advPanel.classList.contains('open')));
+const numOrZero=v=>{const n=parseInt(v,10);return Number.isFinite(n)&&n>0?Math.min(n,9999):0};
+$('fPilots').addEventListener('input',e=>{adv.pilots=numOrZero(e.target.value);panel();requestDraw();syncUrl()});
+$('fKills').addEventListener('input',e=>{adv.kills=numOrZero(e.target.value);panel();requestDraw();syncUrl()});
+$('fIsk').addEventListener('change',e=>{adv.isk=parseInt(e.target.value,10)||0;panel();requestDraw();syncUrl()});
+$('fRegion').addEventListener('change',e=>{adv.region=e.target.value;panel();requestDraw();syncUrl()});
+let allyTimer=null;
+$('fAlly').addEventListener('input',e=>{
+  clearTimeout(allyTimer);
+  const v=e.target.value;
+  allyTimer=setTimeout(()=>{adv.ally=v;panel();requestDraw();syncUrl()},140);
+});
 $('helpBtn').addEventListener('click',e=>{e.stopPropagation();setHelp($('helpBox').hidden)});
 $('mapState').addEventListener('click',e=>{
   if(e.target.closest('#mapRetry')){clearTimeout(mapTimer);mapTimer=null;loadMap()}
@@ -903,8 +1078,7 @@ document.addEventListener('keydown',e=>{
   if(!$('helpBox').hidden){e.preventDefault();setHelp(false);$('helpBtn').focus();return}
   if(!tip.hidden||hover!=null){e.preventDefault();hover=null;tip.hidden=true;requestDraw();return}
   if(selected!=null){e.preventDefault();selected=null;panel();requestDraw();syncUrl();return}
-  if(origin||search.value||radiusEl.value){e.preventDefault();clearFilter();return}
-  if(kind!=='all'||sec!=='all'){e.preventDefault();kind='all';sec='all';panel();requestDraw();syncUrl();return}
+  if(anyFilterActive()){e.preventDefault();clearFilter();return}
 });
 async function loadMap(){
   if(mapBusy) return;
@@ -938,6 +1112,7 @@ async function loadMap(){
     }
     sys=nextSys;gatePts=new Float32Array(flat);adj=am;
     regions=[...regAgg.values()].sort((a,b)=>b.n-a.n).map(r=>({name:r.name,x:r.x/r.n,y:r.y/r.n}));
+    renderRegionOptions();
     $('mapState').hidden=true;$('mapState').innerHTML='';
     search.disabled=false;
     mapError=false;mapRetryAt=0;clearTimeout(mapTimer);mapTimer=null;
@@ -963,6 +1138,12 @@ function applyTheme(t){
   document.documentElement.dataset.theme=t;
   try{localStorage.setItem('zames-theme',t)}catch(e){}
   document.querySelectorAll('[data-theme-btn]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.themeBtn===t)));
+  if(!reduceMotion()){
+    const root=document.documentElement;
+    root.classList.add('theme-fade');
+    clearTimeout(themeFadeT);
+    themeFadeT=setTimeout(()=>root.classList.remove('theme-fade'),320);
+  }
   const meta=document.querySelector('meta[name=theme-color]');
   if(meta) meta.content=getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
   readPalette();requestDraw();
@@ -974,7 +1155,14 @@ document.querySelector('aside').addEventListener('click',e=>{
   if(b.id==='feedRetry'){clearTimeout(loadTimer);loadTimer=null;load();return}
   if(b.hasAttribute('data-clear-origin')){clearFilter();return}
   if(b.dataset.kind){kind=b.dataset.kind;panel();requestDraw();syncUrl();return}
-  if(b.dataset.sec){sec=b.dataset.sec;panel();requestDraw();syncUrl();return}
+  if(b.dataset.sec){
+    const v=b.dataset.sec;
+    if(v==='all') secSet.clear();
+    else if(secSet.has(v)) secSet.delete(v);
+    else secSet.add(v);
+    panel();requestDraw();syncUrl();return;
+  }
+  if(b.id==='advToggle'){return}
   if(b.dataset.id){const id=+b.dataset.id;selected=id;flyTo(id);panel();requestDraw();syncUrl()}
 });
 document.addEventListener('click',e=>{
@@ -1164,6 +1352,10 @@ applyTheme(initialTheme);
 loadMap();
 load();
 setInterval(updateTimers,1000);
+setInterval(()=>{
+  if(document.hidden||reduceMotion()||kind==='gang') return;
+  if((st.active||[]).some(f=>eventOk(f))) requestDraw();
+},120);
 updateFeed();
 panel();
 updateTimers();
