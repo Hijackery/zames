@@ -4,15 +4,17 @@
 
 Это неофициальный некоммерческий проект сообщества DarkSide.
 
-![Карта боёв, светлая тема](docs/screenshots/desktop-light.webp)
+[![Карта боёв, светлая тема](docs/screenshots/desktop-light.webp)](https://raw.githubusercontent.com/Hijackery/zames/main/docs/screenshots/desktop-light.webp)
 
 | Тёмная тема | Очень тёмная тема |
 | --- | --- |
-| ![Тёмная тема](docs/screenshots/desktop-dark.webp) | ![Очень тёмная тема](docs/screenshots/desktop-deep.webp) |
+| [![Тёмная тема](docs/screenshots/desktop-dark.webp)](https://raw.githubusercontent.com/Hijackery/zames/main/docs/screenshots/desktop-dark.webp) | [![Очень тёмная тема](docs/screenshots/desktop-deep.webp)](https://raw.githubusercontent.com/Hijackery/zames/main/docs/screenshots/desktop-deep.webp) |
 
 | Мобильная версия, светлая тема | Мобильная версия, тёмная тема |
 | --- | --- |
-| ![Мобильная версия, светлая тема](docs/screenshots/mobile-light.webp) | ![Мобильная версия, тёмная тема](docs/screenshots/mobile-dark.webp) |
+| [![Мобильная версия, светлая тема](docs/screenshots/mobile-light.webp)](https://raw.githubusercontent.com/Hijackery/zames/main/docs/screenshots/mobile-light.webp) | [![Мобильная версия, тёмная тема](docs/screenshots/mobile-dark.webp)](https://raw.githubusercontent.com/Hijackery/zames/main/docs/screenshots/mobile-dark.webp) |
+
+Скриншоты выше кликабельные: нажмите на любой, он откроется в полном размере (1440×900 для десктопа). В браузере масштаб можно увеличить: Ctrl + «плюс» на компьютере или щипок двумя пальцами на телефоне.
 
 ## Что умеет
 
