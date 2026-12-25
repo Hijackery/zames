@@ -12,13 +12,15 @@ CONTACT = os.getenv("CONTACT", "no-contact").strip() or "no-contact"
 UA = "zames/0.2 (" + CONTACT + ")"
 SDE = "https://sde.evetech.net/tranquility/latest/"
 WINDOW = int(os.getenv("FIGHT_WINDOW", 15 * 60))
-KEEP = int(os.getenv("KEEP", 30 * 60))
+KEEP = int(os.getenv("KEEP", 6 * 60 * 60))
 BACKFILL = int(os.getenv("BACKFILL", 600))
 MIN_KILLS = int(os.getenv("MIN_KILLS", 10))
 MIN_PILOTS = int(os.getenv("MIN_PILOTS", 20))
 GANG_MIN = int(os.getenv("GANG_MIN", 3))
 GANG_MAX = int(os.getenv("GANG_MAX", 40))
-HEAT_KEEP = KEEP
+HEAT_KEEP = int(os.getenv("HEAT_KEEP", 30 * 60))
+HEAT_PERIODS = (15, 30, 60, 180, 360)
+KEEP = max(KEEP, max(HEAT_PERIODS) * 60)
 EXCLUDE = {int(x) for x in os.getenv("EXCLUDE_ALLIANCES", "99004804").split(",") if x.strip().isdigit()}
 HOST = os.getenv("HOST", "0.0.0.0")
 PORT = int(os.getenv("PORT", 8080))
@@ -148,10 +150,9 @@ def view(f):
 def gangs(now=None):
     now = time.time() if now is None else now
     with lock:
-        all_kills = [k for w in recent.values() for k in w.values()]
+        all_kills = [k for w in recent.values() for k in w.values() if now - k["ts"] <= HEAT_KEEP]
     groups = []
-    for k in sorted((k for k in all_kills if now - k["ts"] <= HEAT_KEEP),
-                    key=lambda k: (k["ts"], k["id"])):
+    for k in sorted(all_kills, key=lambda k: (k["ts"], k["id"])):
         if not 2 <= len(k["attackers"]) <= GANG_MAX:
             continue
         g = {"p": set(k["attackers"]), "k": [k]}
@@ -185,6 +186,26 @@ def gangs(now=None):
                     "ago": int((now - kills[-1]["ts"]) // 60),
                     "alliances": [{"id": a, "name": names.get(a, "…")} for a, _ in top]})
     return sorted(out, key=lambda g: (g["ago"], -g["kills"]))[:30]
+
+
+def heat_by(now=None):
+    now = time.time() if now is None else now
+    periods = sorted(set(HEAT_PERIODS) | {max(1, HEAT_KEEP // 60)})
+    out = {str(m): [] for m in periods}
+    with lock:
+        items = [(s, [now - k["ts"] for k in w.values()]) for s, w in recent.items() if w]
+    for s, ages in items:
+        if not ages:
+            continue
+        newest = min(ages)
+        for m in periods:
+            span = m * 60
+            if newest > span:
+                continue
+            n = sum(1 for a in ages if a <= span)
+            if n:
+                out[str(m)].append([s, n, int(newest // 60)])
+    return out
 
 
 def load_map():
@@ -456,13 +477,15 @@ class Web(BaseHTTPRequestHandler):
             return
         if path == "/api/fights":
             with lock:
+                heat_all = heat_by(now)
+                hw = max(1, HEAT_KEEP // 60)
                 data = {"feed_ok": ok, "rule": [MIN_KILLS, MIN_PILOTS], "window": WINDOW // 60,
-                        "gang_rule": [GANG_MIN, GANG_MAX], "gang_window": HEAT_KEEP // 60,
+                        "gang_rule": [GANG_MIN, GANG_MAX], "gang_window": hw,
                         "exclude": sorted(EXCLUDE),
                         "active": sorted(map(view, active.values()), key=lambda f: -f["kills"]),
                         "ended": [view(f) for f in ended], "gangs": gangs(now),
-                        "heat": [[s, len(w), int((now - max(k["ts"] for k in w.values())) // 60)]
-                                 for s, w in recent.items() if w],
+                        "heat": heat_all.get(str(hw), []), "heat_by": heat_all,
+                        "heat_window": hw, "heat_periods": sorted(heat_all, key=int),
                         "names": {s: systems[s] for s in set(recent) | set(active) if s in systems}}
             self.send(json.dumps(data).encode(), "application/json", 200, {"Cache-Control": "no-store"})
             return

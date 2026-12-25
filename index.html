@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#071320">
-<title>Где сейчас замес — карта боёв EVE Online</title>
+<title>Где сейчас замес? — карта боёв EVE Online</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23071320'/%3E%3Ccircle cx='16' cy='16' r='8' fill='none' stroke='%23ff6a3d' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='2.5' fill='%234cc3f0'/%3E%3C/svg%3E">
 <style>
 @font-face{
@@ -124,7 +124,7 @@ h1{margin:0;font:700 18px/1 var(--narrow);letter-spacing:.09em;text-transform:up
 .tip{opacity:1;transition:opacity .14s ease,transform .14s cubic-bezier(.23,1,.32,1)}
 @starting-style{.tip:not([hidden]){opacity:0;transform:translateY(-3px)}}
 .sidebar{display:flex;flex-direction:column;min-height:0;background:var(--panel);border-left:1px solid var(--line)}
-.side-top{flex:none;display:flex;flex-direction:column;gap:10px;padding:14px 14px 12px;border-bottom:1px solid var(--line)}
+.side-top{flex:0 1 auto;min-height:0;overflow-y:auto;scrollbar-width:thin;display:flex;flex-direction:column;gap:10px;padding:14px 14px 12px;border-bottom:1px solid var(--line)}
 .stats-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .help-btn{width:22px;height:22px;display:grid;place-items:center;padding:0;border:1px solid var(--line2);background:none;color:var(--dim);font:700 12px/1 var(--mono)}
 .help-btn:hover,.help-btn[aria-expanded=true]{color:var(--accent);border-color:var(--accent);background:var(--accent-dim)}
@@ -191,7 +191,9 @@ h1{margin:0;font:700 18px/1 var(--narrow);letter-spacing:.09em;text-transform:up
 .seg button:last-child{border-right:0}
 .seg button:hover{color:var(--fg);background:var(--panel2h)}
 .seg button[aria-pressed=true]{color:var(--accent);background:var(--accent-dim);box-shadow:inset 0 -2px 0 var(--accent);font-weight:600}
-.list{flex:1;min-height:0;overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+.list{flex:1;min-height:180px;overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+.list-head{flex:none;display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:0 2px 7px;border-bottom:1px solid var(--line);font:700 12px/1.2 var(--sans);letter-spacing:.07em;text-transform:uppercase;color:var(--fg)}
+.list-head .list-note{font:400 11px/1.2 var(--sans);letter-spacing:0;text-transform:none;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .list-sec{flex:none;display:flex;align-items:center;gap:8px;padding:4px 2px 0;font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
 .list-sec::after{content:"";flex:1;height:1px;background:var(--line)}
 .card{position:relative;display:block;width:100%;flex:none;text-align:left;color:inherit;background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--hot);padding:9px 10px 9px 12px;transition:background .12s,border-color .12s}
@@ -226,7 +228,7 @@ h1{margin:0;font:700 18px/1 var(--narrow);letter-spacing:.09em;text-transform:up
   .topbar{position:sticky;top:0}
   .workspace{grid-template-columns:100%;grid-template-rows:minmax(200px,42dvh) auto}
   .sidebar{min-height:0}
-  .list{flex:none;overflow:visible}
+  .list{flex:none;min-height:0;overflow:visible}
   .map-stage{border-bottom:1px solid var(--line);scroll-margin-top:54px}
   .sidebar{border-left:0}
   .side-top{gap:8px;padding:10px 12px}
@@ -312,7 +314,7 @@ html.theme-fade,html.theme-fade *{transition:background-color .28s ease,color .2
         <span id="logoFallback" class="brand-fallback" hidden>DS</span>
       </span>
       <div class="brand-text">
-        <h1>Где сейчас замес</h1>
+        <h1>Где сейчас замес?</h1>
         <p class="brand-sub">Мониторинг боёв New Eden · <b>by DarkSide</b></p>
       </div>
     </div>
@@ -409,6 +411,16 @@ html.theme-fade,html.theme-fade *{transition:background-color .28s ease,color .2
                   </select>
                 </div>
                 <div class="adv-field">
+                  <label for="fPeriod">Потери за</label>
+                  <select id="fPeriod" aria-label="Период потерь">
+                    <option value="15">15 минут</option>
+                    <option value="30" selected>30 минут</option>
+                    <option value="60">1 час</option>
+                    <option value="180">3 часа</option>
+                    <option value="360">6 часов</option>
+                  </select>
+                </div>
+                <div class="adv-field">
                   <label for="fRegion">Регион</label>
                   <select id="fRegion" aria-label="Регион"><option value="">все</option></select>
                 </div>
@@ -445,10 +457,13 @@ function plural(n,one,few,many){const c=pluralRules.select(Math.abs(n));return c
 function isWormholeRegion(r){return /^[A-Z]-R\d{5}$/.test(r)||/^[A-Z0-9]{3,4}-[A-Z0-9]{1,2}$/.test(r)}
 
 let sys=new Map(),gatePts=null,adj=new Map(),regions=[];
-let st={loaded:false,error:false,active:[],gangs:[],heat:[],names:{},ended:[],rule:[10,20],gang_rule:[3,40],feed_ok:false};
+let st={loaded:false,error:false,active:[],gangs:[],heat:[],heat_by:null,heat_window:30,heat_periods:null,names:{},ended:[],rule:[10,20],gang_rule:[3,40],feed_ok:false};
 let view={k:1,x:0,y:0},anim=null,raf=0;
 let kind='all',secSet=new Set();
-const adv={pilots:0,kills:0,isk:0,region:'',ally:''};
+const adv={pilots:0,kills:0,isk:0,region:'',ally:'',heat:30};
+const HEAT_MIN=[15,30,60,180,360];
+function periodShort(m){m=+m||30;return m<60?`${m} мин`:`${m/60} ч`}
+function heatList(){const key=String(adv.heat||30);if(st.heat_by) return Array.isArray(st.heat_by[key])?st.heat_by[key]:[];return (adv.heat||30)===30?(st.heat||[]):[]}
 let seenCards=new Set(),themeFadeT=null;
 let origin=null,radius=0,dist=null,selected=null,hover=null;
 let meFlew=false,pendingFly=null,fitted=false;
@@ -461,7 +476,7 @@ let urlRestored=false,restoringUrl=false;
 
 const params=new URLSearchParams(location.search);
 const loginFlag=params.get('login');
-const initialParams={o:params.get('o'),r:params.get('r'),s:params.get('s'),k:params.get('k'),sec:params.get('sec'),mp:params.get('mp'),mk:params.get('mk'),mi:params.get('mi'),rg:params.get('rg'),al:params.get('al')};
+const initialParams={o:params.get('o'),r:params.get('r'),s:params.get('s'),k:params.get('k'),sec:params.get('sec'),mp:params.get('mp'),mk:params.get('mk'),mi:params.get('mi'),rg:params.get('rg'),al:params.get('al'),hr:params.get('hr')};
 if(params.has('login')) history.replaceState(null,'',location.pathname);
 
 function info(id){
@@ -504,6 +519,7 @@ function activeFilterCount(){
   if(adv.isk>0) n++;
   if(adv.region) n++;
   if(adv.ally.trim()) n++;
+  if((adv.heat||30)!==30) n++;
   return n;
 }
 function anyFilterActive(){return activeFilterCount()>0}
@@ -602,7 +618,7 @@ function draw(){
   }
   g.globalAlpha=1;
   if(kind!=='gang'&&blobHot){
-    for(const hd of st.heat){
+    for(const hd of heatList()){
       const id=hd[0],n=hd[1],ago=hd[2];
       if(!ok(id)) continue;
       const s=sys.get(id);if(!s) continue;
@@ -784,18 +800,19 @@ function panel(){
   document.querySelectorAll('[data-sec]').forEach(b=>{const v=b.dataset.sec;b.setAttribute('aria-pressed',v==='all'?String(secSet.size===0):String(secSet.has(v)))});
   const fights=kind==='gang'?[]:(st.active||[]).filter(f=>eventOk(f));
   const gangs=kind==='fight'?[]:(st.gangs||[]).filter(q=>eventOk(q));
-  const heatOk=kind==='gang'?[]:(st.heat||[]).filter(h=>ok(h[0]));
+  const heatOk=kind==='gang'?[]:(heatList()||[]).filter(h=>ok(h[0]));
   const kills=heatOk.reduce((a,b)=>a+b[1],0);
   setStat('statFights',fights.length);
   setStat('statGangs',gangs.length);
   setStat('statKills',kills);
   $('statFightsLabel').textContent=plural(fights.length,'крупный бой','крупных боя','крупных боёв');
   $('statGangsLabel').textContent=plural(gangs.length,'ганг рядом','ганга рядом','гангов рядом');
-  $('statKillsLabel').textContent=plural(kills,'потеря / 30 мин','потери / 30 мин','потерь / 30 мин');
+  const per=periodShort(adv.heat);
+  $('statKillsLabel').textContent=`${plural(kills,'потеря','потери','потерь')} / ${per}`;
   const scope=filterActive()?`в радиусе ${radius} ${plural(radius,'прыжка','прыжков','прыжков')} от ${info(origin).name}`:'на всей карте';
   $('statFightsLabel').title=`Крупные бои ${scope}`;
   $('statGangsLabel').title=`Ганги ${scope}`;
-  $('statKillsLabel').title=`Потери за 30 минут ${scope}`;
+  $('statKillsLabel').title=`Потери за ${per} ${scope}`;
   const chunks=[];
   if(kind!=='gang'){
     const reg={};
@@ -820,13 +837,16 @@ function panel(){
   if(!st.loaded&&st.error) html='<div class="state"><b>Нет связи с сервером</b><span>Повторю запрос автоматически.</span></div>';
   else if(!st.loaded) html='<div class="state">Загружаю данные ленты…</div>';
   else{
-    if(fights.length||gangs.length){
-      const sections=kind==='all'&&fights.length&&gangs.length;
-      html=(fights.length?(sections?'<div class="list-sec">Бои</div>':'')+fights.map(cardFight).join(''):'')+
-           (gangs.length?(sections?'<div class="list-sec">Ганги</div>':'')+gangs.map(cardGang).join(''):'');
+    const feedFights=st.active||[],feedGangs=st.gangs||[];
+    const total=feedFights.length+feedGangs.length;
+    html=`<div class="list-head"><span>Лента боёв</span><span class="list-note">${total} ${plural(total,'событие','события','событий')} · без фильтров</span></div>`;
+    if(feedFights.length||feedGangs.length){
+      const sections=feedFights.length&&feedGangs.length;
+      html+=(feedFights.length?(sections?'<div class="list-sec">Бои</div>':'')+feedFights.map(cardFight).join(''):'')+
+            (feedGangs.length?(sections?'<div class="list-sec">Ганги</div>':'')+feedGangs.map(cardGang).join(''):'');
     }else{
       const gr=st.gang_rule||[3,40];
-      html=`<div class="state"><b>Ничего не найдено</b><span>Бой — от ${st.rule[0]} потерь и ${st.rule[1]} пилотов за ${st.window||15} минут.<br>Ганг — ${gr[0]}–${gr[1]} пилотов с общими киллами за ${st.gang_window||30} минут.</span>${anyFilterActive()?'<span>Ослабьте или сбросьте фильтры.</span>':''}</div>`;
+      html+=`<div class="state"><b>Пока тихо</b><span>Бой — от ${st.rule[0]} потерь и ${st.rule[1]} пилотов за ${st.window||15} минут.<br>Ганг — ${gr[0]}–${gr[1]} пилотов с общими киллами за ${st.gang_window||30} минут.</span></div>`;
     }
   }
   const list=$('list'),ae=document.activeElement;
@@ -893,6 +913,7 @@ function syncAdvInputs(){
   if($('fPilots')) $('fPilots').value=adv.pilots?String(adv.pilots):'';
   if($('fKills')) $('fKills').value=adv.kills?String(adv.kills):'';
   if($('fIsk')) $('fIsk').value=String(adv.isk||0);
+  if($('fPeriod')) $('fPeriod').value=String(adv.heat||30);
   if($('fAlly')) $('fAlly').value=adv.ally;
   renderRegionOptions();
 }
@@ -979,7 +1000,7 @@ function applyRadius(){
 function clearFilter(){
   origin=null;radius=0;dist=null;selected=null;search.value='';radiusEl.value='';hideSuggest();
   kind='all';secSet.clear();
-  adv.pilots=0;adv.kills=0;adv.isk=0;adv.region='';adv.ally='';
+  adv.pilots=0;adv.kills=0;adv.isk=0;adv.region='';adv.ally='';adv.heat=30;
   syncAdvInputs();
   updateOriginChip();panel();requestDraw();syncUrl();
 }
@@ -994,6 +1015,7 @@ function syncUrl(){
   if(adv.pilots) q.set('mp',String(adv.pilots));
   if(adv.kills) q.set('mk',String(adv.kills));
   if(adv.isk) q.set('mi',String(adv.isk));
+  if((adv.heat||30)!==30) q.set('hr',String(adv.heat));
   if(adv.region) q.set('rg',adv.region);
   if(adv.ally.trim()) q.set('al',adv.ally.trim());
   const qs=q.toString();
@@ -1009,10 +1031,11 @@ function applyUrlState(){
   const mp=parseInt(initialParams.mp,10);adv.pilots=Number.isFinite(mp)&&mp>0?Math.min(mp,9999):0;
   const mk=parseInt(initialParams.mk,10);adv.kills=Number.isFinite(mk)&&mk>0?Math.min(mk,9999):0;
   const mi=parseFloat(initialParams.mi);adv.isk=[100000000,1000000000,10000000000,100000000000].includes(mi)?mi:0;
+  const hr=parseInt(initialParams.hr,10);adv.heat=HEAT_MIN.includes(hr)?hr:30;
   adv.region=initialParams.rg||'';
   adv.ally=String(initialParams.al||'').slice(0,60);
   syncAdvInputs();
-  if(adv.pilots||adv.kills||adv.isk||adv.region||adv.ally.trim()) setAdvOpen(true);
+  if(adv.pilots||adv.kills||adv.isk||adv.region||adv.ally.trim()||adv.heat!==30) setAdvOpen(true);
   const o=parseInt(initialParams.o,10);
   if(Number.isFinite(o)&&sys.has(o)){
     origin=o;const s=sys.get(o);search.value=s.name;
@@ -1027,7 +1050,7 @@ function applyUrlState(){
 }
 function renderHelp(){
   const r=st.rule||[10,20],gr=st.gang_rule||[3,40],win=st.window||15,gwin=st.gang_window||30;
-  $('helpBox').innerHTML=`<b>Крупный бой</b> — от ${r[0]} потерь и ${r[1]} пилотов за ${win} мин.<br><b>Ганг</b> — ${gr[0]}–${gr[1]} пилотов с общими киллами за ${gwin} мин.<br>Кольцо — активный бой, его размер растёт с числом потерь; пятно — потери за 30 минут; линия — путь ганга.<br>Секьюрити: ≥0,45 — высокий, 0–0,45 — низкий, ≤0 — нулевой.<br>«Рядом» — в выбранном радиусе; без точки отсчёта — вся карта.<br>Фильтры: тип, безопасность (можно несколько), радиус, порог пилотов/потерь/ISK, регион и альянс.`;
+  $('helpBox').innerHTML=`<b>Крупный бой</b> — от ${r[0]} потерь и ${r[1]} пилотов за ${win} мин.<br><b>Ганг</b> — ${gr[0]}–${gr[1]} пилотов с общими киллами за ${gwin} мин.<br>Кольцо — активный бой, его размер растёт с числом потерь; пятно — потери за выбранный период; линия — путь ганга.<br>Секьюрити: ≥0,45 — высокий, 0–0,45 — низкий, ≤0 — нулевой.<br>«Рядом» — в выбранном радиусе; без точки отсчёта — вся карта.<br>Фильтры: тип, безопасность (можно несколько), радиус, порог пилотов/потерь/ISK, период потерь (от 15 минут до 6 часов), регион и альянс. Они действуют на карту и сводку, а лента боёв всегда показывает все события.`;
 }
 function setHelp(open){
   const box=$('helpBox'),btn=$('helpBtn');
@@ -1057,6 +1080,7 @@ const numOrZero=v=>{const n=parseInt(v,10);return Number.isFinite(n)&&n>0?Math.m
 $('fPilots').addEventListener('input',e=>{adv.pilots=numOrZero(e.target.value);panel();requestDraw();syncUrl()});
 $('fKills').addEventListener('input',e=>{adv.kills=numOrZero(e.target.value);panel();requestDraw();syncUrl()});
 $('fIsk').addEventListener('change',e=>{adv.isk=parseInt(e.target.value,10)||0;panel();requestDraw();syncUrl()});
+$('fPeriod').addEventListener('change',e=>{const m=parseInt(e.target.value,10);adv.heat=HEAT_MIN.includes(m)?m:30;panel();requestDraw();syncUrl()});
 $('fRegion').addEventListener('change',e=>{adv.region=e.target.value;panel();requestDraw();syncUrl()});
 let allyTimer=null;
 $('fAlly').addEventListener('input',e=>{
@@ -1179,8 +1203,8 @@ let dragMoved=false,downAt=null,lastW=0,lastH=0;
 function local(e){const r=cv.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]}
 function showTip(x,y){
   if(hover==null){tip.hidden=true;return}
-  const s=info(hover),h=st.heat.find(hh=>+hh[0]===hover);
-  const lines=[`${s.name}  ${secText(s.sec)}`,`${s.region||'—'}`,`Потерь за 30 мин: ${h?h[1]:0}`];
+  const s=info(hover),h=heatList().find(hh=>+hh[0]===hover);
+  const lines=[`${s.name}  ${secText(s.sec)}`,`${s.region||'—'}`,`Потерь за ${periodShort(adv.heat)}: ${h?h[1]:0}`];
   if(kind!=='gang'){
     const f=(st.active||[]).find(f=>+f.system_id===hover);
     if(f){

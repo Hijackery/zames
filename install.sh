@@ -244,7 +244,8 @@ OLD_MIN_PILOTS="$(int_default "$(read_file_value "$ENV_FILE" MIN_PILOTS)" 20 1)"
 OLD_GANG_MIN="$(int_default "$(read_file_value "$ENV_FILE" GANG_MIN)" 3 1)"
 OLD_GANG_MAX="$(int_default "$(read_file_value "$ENV_FILE" GANG_MAX)" 40 1)"
 OLD_FIGHT_WINDOW="$(int_default "$(read_file_value "$ENV_FILE" FIGHT_WINDOW)" 900 60)"
-OLD_KEEP="$(int_default "$(read_file_value "$ENV_FILE" KEEP)" 1800 60)"
+OLD_KEEP="$(int_default "$(read_file_value "$ENV_FILE" KEEP)" 21600 60)"
+[ "$OLD_KEEP" -lt 21600 ] && OLD_KEEP=21600
 OLD_BACKFILL="$(int_default "$(read_file_value "$ENV_FILE" BACKFILL)" 600 0)"
 OLD_MAX_SESSIONS="$(int_default "$(read_file_value "$ENV_FILE" MAX_SESSIONS)" 500 1)"
 OLD_EXCLUDE="$(clean_value "$(read_file_value "$ENV_FILE" EXCLUDE_ALLIANCES)")"
@@ -462,9 +463,9 @@ if ask_yes_no "Изменить пороги и лимиты приложени�
         echo "Нужно целое число >= 60."
     done
     while true; do
-        ask_value KEEP "Хранить события, секунд" "$KEEP"
-        [[ "$KEEP" =~ ^[0-9]+$ ]] && [ "$KEEP" -ge 60 ] && break
-        echo "Нужно целое число >= 60."
+        ask_value KEEP "Хранить события, секунд (от 21600 — 6 часов)" "$KEEP"
+        [[ "$KEEP" =~ ^[0-9]+$ ]] && [ "$KEEP" -ge 21600 ] && break
+        echo "Нужно целое число >= 21600."
     done
     while true; do
         ask_value BACKFILL "История R2Z2 при старте, секунд" "$BACKFILL"
