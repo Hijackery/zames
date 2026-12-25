@@ -1,16 +1,29 @@
 # Где сейчас замес
 
-Интерактивная карта New Eden: тепловые пятна потерь, крупные бои и летающие ганги по живой ленте zKillboard R2Z2. Неофициальный некоммерческий проект сообщества DarkSide. Только стандартная библиотека Python и один `index.html` без сборки.
+Интерактивная карта New Eden для EVE Online. На карте видно, где сейчас идут крупные бои, где летают ганги и где за последние полчаса было больше всего потерь. Данные берутся из живой ленты zKillboard R2Z2, карта и названия — из SDE и ESI.
 
-## Возможности
+Это неофициальный некоммерческий проект сообщества DarkSide.
 
-- Карта систем и стар-гейтов из SDE, подписи регионов, плавный перелёт, зум/панорама/пинч.
-- Бои: от 10 потерь и 20 пилотов в системе за 15 минут (настраивается).
-- Ганги: 3–40 пилотов с общими киллами за 30 минут (настраивается).
-- Исключение альянса 99004804 (настраивается через `EXCLUDE_ALLIANCES`).
-- Поиск системы и фильтр «не дальше N прыжков» (BFS по стар-гейтам).
-- Три темы: светлая, тёмная, очень тёмная.
-- Опциональный вход через EVE SSO: показывает вашу текущую систему на карте.
+![Карта боёв, светлая тема](docs/screenshots/desktop-light.webp)
+
+| Тёмная тема | Очень тёмная тема |
+| --- | --- |
+| ![Тёмная тема](docs/screenshots/desktop-dark.webp) | ![Очень тёмная тема](docs/screenshots/desktop-deep.webp) |
+
+| Мобильная версия, светлая тема | Мобильная версия, тёмная тема |
+| --- | --- |
+| ![Мобильная версия, светлая тема](docs/screenshots/mobile-light.webp) | ![Мобильная версия, тёмная тема](docs/screenshots/mobile-dark.webp) |
+
+## Что умеет
+
+- Карта всех систем и стар-гейтов New Eden. Есть подписи регионов, зум, панорама и плавный перелёт к системе.
+- Бои: от 10 потерь и 20 пилотов в системе за 15 минут. Пороги можно изменить.
+- Ганги: от 3 до 40 пилотов с общими киллами за 30 минут. Пороги тоже настраиваются.
+- Исключение альянсов: по умолчанию скрыт альянс 99004804.
+- Поиск системы и фильтр «не дальше N прыжков» от неё.
+- Три темы: светлая, тёмная и очень тёмная.
+- Вход через EVE SSO по желанию. Если войти, на карте появится ваша текущая система.
+- Один файл `index.html` без сборки. Сервер написан на Python и использует только стандартную библиотеку.
 
 ## Запуск локально
 
@@ -19,7 +32,7 @@
 CONTACT="you@example.com" python3 -u app.py
 ```
 
-Откройте http://127.0.0.1:8080. SDE грузится при старте (несколько секунд), лента докачивает 10 минут истории (`BACKFILL=600`).
+Откройте http://127.0.0.1:8080. Карта загрузится за несколько секунд. Лента докачает 10 минут истории (`BACKFILL=600`).
 
 Тесты:
 
@@ -27,168 +40,144 @@ CONTACT="you@example.com" python3 -u app.py
 python3 -m unittest discover -s tests
 ```
 
-## Деплой на Linux-сервер (systemd + существующий веб-сервер)
+## Установка на VPS
 
-Приложение работает как служба `zames.service` от непривилегированного пользователя `zames`, слушает только `127.0.0.1:<PORT>`. Наружу его публикует уже установленный на сервере веб-сервер (Caddy или nginx). Второй веб-сервер, пакеты и Docker не устанавливаются.
+Нужны: Linux с systemd, `git`, `curl`, `python3` 3.8+, установленный Caddy или nginx с HTTPS и домен, направленный на IP сервера. Вход по SSH под `root` не нужен.
 
-### Что лежит в репозитории
-
-- `install.sh` — первичная установка и безопасный повторный запуск.
-- `deploy.sh` — обновление из GitHub с проверками, перезапуском, healthcheck и автоматическим откатом.
-- `webguard.py` — добавление/восстановление только блока сайта в конфиге существующего веб-сервера, бэкап, проверка конфига, reload и откат при ошибке.
-- `systemd/zames.service` — служба приложения.
-- `systemd/zames-web-guard.service` и `systemd/zames-web-guard.timer` — проверка блока сайта раз в минуту.
-- `deploy/zames.env.example` — шаблон `/etc/zames/zames.env` (настройки и секреты приложения).
-- `deploy/deploy.conf.example` — шаблон `/etc/zames/deploy.conf` (домен и параметры веб-сервера).
-
-Файлы `/etc/zames/zames.env` и `/etc/zames/deploy.conf` создаются только на сервере, имеют владельца `root` и режим `0600` и в git не попадают. `Dockerfile`, `docker-compose.yml`, `Caddyfile` и `.env.example` остались от прежнего Docker-варианта; `install.sh` и `deploy.sh` их не используют.
-
-### 1. Доступ сервера к приватному репозиторию (только чтение)
-
-Все команды ниже выполняются на сервере от пользователя с `sudo`. Ключ создаётся для `root`, потому что `install.sh` и `deploy.sh` запускаются через `sudo` и обновляют `/opt/zames`.
+Зайдите на сервер обычным пользователем с `sudo` и выполните:
 
 ```sh
-sudo install -d -m 0700 /root/.ssh
-sudo ssh-keygen -t ed25519 -C "zames-deploy-root" -f /root/.ssh/zames_deploy -N ""
-sudo cat /root/.ssh/zames_deploy.pub
+curl -fsSL https://raw.githubusercontent.com/Hijackery/zames/main/bootstrap.sh | sudo bash
 ```
 
-В GitHub: репозиторий → Settings → Deploy keys → Add deploy key. Вставьте публичный ключ, **Write access не включайте**. Репозиторий должен быть приватным.
+Скрипт скачает репозиторий в `/opt/zames` и запустит мастер.
 
-Настройте SSH-алиас (повторный запуск не создаст дубликат):
+Мастер спросит домен, контакт для zKillboard, локальный порт и веб-сервер (`caddy` или `nginx`) с путём к его конфигу. Остальные вопросы можно пропустить клавишей Enter. Перед каждым вопросом есть подсказка, где взять значение.
+
+Проверка:
 
 ```sh
-sudo sh -c '
-  [ -f /root/.ssh/config ] || : > /root/.ssh/config
-  chmod 600 /root/.ssh/config
-  if ! grep -q "^Host github.com-zames" /root/.ssh/config; then
-    cat >> /root/.ssh/config <<"EOF"
-Host github.com-zames
-  HostName github.com
-  User git
-  IdentityFile /root/.ssh/zames_deploy
-  IdentitiesOnly yes
-EOF
-  fi
-'
-sudo ssh -o StrictHostKeyChecking=accept-new -T git@github.com-zames || true
+sudo zames status
+curl -I https://<домен>/
 ```
 
-Ожидаемое сообщение: `Hi <owner>/<repo>! You've successfully authenticated, but GitHub does not provide shell access.`
+Можно и вручную: `git clone https://github.com/Hijackery/zames.git ~/zames && cd ~/zames && sudo bash install.sh`.
 
-Клонируйте репозиторий от `root` в `/opt/zames`:
+Код лежит в `/opt/zames`, настройки — в `/etc/zames`. Служба `zames.service` слушает только `127.0.0.1:<PORT>`.
+
+## Меню управления
+
+Запустите:
 
 ```sh
-sudo git clone git@github.com-zames:Hijackery/zames.git /opt/zames
+sudo zames
 ```
 
-Приватный репозиторий: `Hijackery/zames`. Если он уже склонирован в `/opt/zames`, вместо clone выполните `cd /opt/zames && sudo git pull --ff-only`.
+Откроется меню:
 
-### 2. Что проверить на сервере перед установкой
+1. Статус и healthcheck.
+2. Изменить настройки — снова запускает мастер установки. Текущие значения станут значениями по умолчанию, Enter оставляет их без изменений. Файлы в `/etc/zames` обновляются, служба перезапускается.
+3. Обновить из GitHub — запускает `deploy.sh`.
+4. Перезапустить приложение с проверкой healthcheck.
+5. Откатить на предыдущий коммит.
+6. Управлять защитой конфига веб-сервера (таймер `zames-web-guard.timer`): запустить проверку, включить или отключить таймер, посмотреть логи.
+7. Показать логи служб.
+8. Показать настройки без секретов.
+9. Выход.
 
-Выполните и сохраните вывод этих команд (без секретов, токены и приватные ключи не присылайте):
+Те же действия можно запускать одной командой:
 
 ```sh
-cat /etc/os-release
-python3 --version
-git --version
-systemctl --version | head -n 1
-command -v nginx caddy apache2 httpd || true
-systemctl list-units --type=service --state=running --no-pager | grep -Ei 'nginx|caddy|apache|httpd|bot' || true
-sudo ss -ltnp
+sudo zames status      # статус и healthcheck
+sudo zames settings    # мастер изменения настроек
+sudo zames update      # обновление из GitHub
+sudo zames restart     # перезапуск с healthcheck
+sudo zames rollback    # откат на выбранный коммит
+sudo zames guard       # управление таймером webguard
+sudo zames logs        # последние логи
+sudo zames config      # настройки без секретов
 ```
 
-Для nginx также нужны реальный путь конфигурации и пути к действующему сертификату:
+## Обновление и откат
 
 ```sh
-sudo nginx -T 2>/dev/null | grep -E '^# configuration file|server_name|listen |include |ssl_certificate' | head -n 120
-sudo certbot certificates 2>/dev/null || true
+sudo zames update
 ```
 
-Не запускайте установку, пока не выбран свободный локальный порт: `install.sh` проверяет его через `ss` и остановится, если порт занят чужим процессом.
-
-### 3. Настройка вне репозитория
-
-Первый запуск создаёт шаблоны и ничего не запускает:
+Или напрямую:
 
 ```sh
-sudo /opt/zames/install.sh
+sudo bash /opt/zames/deploy.sh
 ```
 
-Отредактируйте оба файла:
+Что делает `deploy.sh`:
 
-```sh
-sudoedit /etc/zames/zames.env
-sudoedit /etc/zames/deploy.conf
-```
+1. Проверяет, что в `/opt/zames` нет незакоммиченных изменений, и делает `git fetch`.
+2. Перематывает ветку только fast-forward на `origin/<ветка>`.
+3. Проверяет код: `py_compile`, тесты, `bash -n` для скриптов.
+4. Перезапускает `zames.service` и ждёт `200` от `/healthz` до 3 минут.
+5. При ошибке возвращает предыдущий коммит, запускает старую версию и проверяет её health.
 
-В `/etc/zames/zames.env` обязательно задайте:
+Если обновлений нет, служба не перезапускается: скрипт только проверяет, что она активна и здорова.
 
-- `CONTACT` — реальный email или ник для User-Agent zKillboard R2Z2 (не `CHANGE_ME`).
-- `PORT` — свободный локальный порт, например `18080` (не 8080, если он занят ботом или другим сервисом). Служба всё равно слушает только `127.0.0.1`.
-- При необходимости пороги, `MAX_SESSIONS` и ESI SSO. Для SSO также задайте `EVE_CLIENT_ID`, `EVE_CLIENT_SECRET`, `EVE_REDIRECT_URI=https://<домен>/auth/callback`, `PUBLIC_URL=https://<домен>`.
+Если обновление изменило файлы в `systemd/`, один раз выполните `sudo bash /opt/zames/install.sh`: мастер заново создаст юниты. Настройки в `/etc/zames` при этом не сбрасываются.
 
-`HOST` в этом файле не нужен: systemd-служба принудительно запускает приложение с `HOST=127.0.0.1`. Секреты и `.env` не коммитьте.
-
-В `/etc/zames/deploy.conf` задайте домен и параметры уже установленного веб-сервера. Примеры для Caddy и nginx есть в самом файле и в `deploy/deploy.conf.example`:
-
-- **Caddy**: `ZAMES_WEB_SERVER=caddy`, `ZAMES_WEB_CONFIG=/etc/caddy/Caddyfile`, `ZAMES_WEB_SERVICE=caddy`. Caddy сам получает/продлевает HTTPS-сертификат (нужны DNS A/AAAA на сервер и доступные 80/443).
-- **nginx, отдельный включаемый файл**: `ZAMES_WEB_SERVER=nginx`, `ZAMES_NGINX_MODE=dropin`, `ZAMES_WEB_CONFIG=/etc/nginx/conf.d/zames.conf`, `ZAMES_WEB_SERVICE=nginx`, `ZAMES_TLS_CERT=...`, `ZAMES_TLS_KEY=...`. Файл должен попадать в итоговую конфигурацию nginx (проверяется через `nginx -T`), иначе установка безопасно откатится.
-- **nginx, единственный основной конфиг**: `ZAMES_NGINX_MODE=inline`, `ZAMES_WEB_CONFIG=/etc/nginx/nginx.conf` и те же TLS-пути. Блок вставляется внутрь существующего `http { ... }`, чужие блоки не меняются. Если сторонняя программа перезаписывает основной конфиг nginx и может убрать `include` из `conf.d`, используйте именно `inline`, а не `dropin`.
-
-Для nginx нужны действующие сертификат и ключ (например, от уже настроенного certbot). Скрипт не запускает certbot и не меняет чужие site-блоки. Если домен уже описан в конфиге веб-сервера, сначала уберите/согласуйте дубликат вручную.
-
-Затем запустите установку:
-
-```sh
-sudo /opt/zames/install.sh
-```
-
-Повторный запуск безопасен: существующие `/etc/zames/*` не перезаписываются, служба перезапускается с актуальными настройками, таймер обновляется, блок сайта не дублируется.
-
-### 4. Проверка после установки
-
-```sh
-systemctl status zames.service --no-pager
-curl -fsS "http://127.0.0.1:$(sudo sed -n 's/^PORT=//p' /etc/zames/zames.env)/healthz"
-curl -fsSI "https://<домен>/"
-systemctl list-timers zames-web-guard.timer --no-pager
-sudo journalctl -u zames.service -n 50 --no-pager
-sudo journalctl -u zames-web-guard.service -n 50 --no-pager
-```
-
-`/healthz` возвращает `200`, когда карта загружена и лента R2Z2 свежая; если zKillboard недоступен, возможен `503` с `feed_ok:false`. `curl -I https://<домен>/` должен вернуть ответ приложения (обычно `200`) и заголовки безопасности.
-
-### 5. Обновление и откат
-
-```sh
-sudo /opt/zames/deploy.sh
-```
-
-Порядок работы `deploy.sh`:
-
-1. Проверяет, что рабочее дерево чистое, и делает `git fetch`.
-2. Перематывает текущую ветку только fast-forward на `origin/<ветка>`.
-3. Проверяет код: `py_compile`, unit-тесты, `bash -n` для `install.sh`/`deploy.sh`.
-4. Перезапускает `zames.service` и до 180 секунд ждёт `200` от `/healthz` на `127.0.0.1:<PORT>`.
-5. При любой ошибке после перемотки возвращает предыдущий commit через `git reset --hard`, перезапускает службу на старой версии (если перезапуск уже был) и проверяет её health. Логи новой версии печатаются в stderr.
-
-Если обновлений нет, скрипт не перезапускает службу, а только проверяет, что она активна и здорова.
-
-Ручной откат:
+Ручной откат есть в меню или через `sudo zames rollback`. Можно и так:
 
 ```sh
 sudo git -C /opt/zames log --oneline -5
-sudo git -C /opt/zames reset --hard <предыдущий_commit>
+sudo git -C /opt/zames reset --hard <предыдущий_коммит>
 sudo systemctl restart zames.service
-curl -fsS "http://127.0.0.1:<PORT>/healthz"
 ```
 
-Изменения шаблонов systemd-юнитов или `webguard.py` в репозитории: `deploy.sh` обновит `webguard.py` автоматически (таймер запускает его из `/opt/zames`), а для изменений в `systemd/*` нужно повторно выполнить `sudo /opt/zames/install.sh`. Настройки в `/etc/zames/*` при этом не перезаписываются.
+## Настройки
 
-### 6. Защита site-блока и HTTPS
+### `/etc/zames/zames.env`
 
-`webguard.py` управляет только блоком между маркерами:
+| Переменная | По умолчанию | Что значит |
+| --- | --- | --- |
+| `CONTACT` | — | Email или ник для User-Agent zKillboard R2Z2. Обязателен. |
+| `PORT` | `18080` | Локальный порт на `127.0.0.1`. |
+| `MIN_KILLS` | `10` | Минимум потерь для боя. |
+| `MIN_PILOTS` | `20` | Минимум пилотов для боя. |
+| `GANG_MIN` | `3` | Минимум пилотов для ганга. |
+| `GANG_MAX` | `40` | Максимум пилотов для ганга. |
+| `FIGHT_WINDOW` | `900` | Окно боя в секундах. |
+| `KEEP` | `1800` | Сколько секунд хранить события. |
+| `BACKFILL` | `600` | Сколько секунд истории R2Z2 докачать при старте. |
+| `MAX_SESSIONS` | `500` | Максимум активных сессий EVE SSO. |
+| `EXCLUDE_ALLIANCES` | `99004804` | Альянсы через запятую, чьи киллы не учитывать. |
+| `EVE_CLIENT_ID`, `EVE_CLIENT_SECRET` | пусто | Включают вход через EVE SSO. |
+| `EVE_REDIRECT_URI` | — | Например `https://<домен>/auth/callback`. |
+| `PUBLIC_URL` | — | Например `https://<домен>`. |
+
+`HOST` в файле не нужен: служба всегда запускает приложение с `HOST=127.0.0.1`.
+
+### `/etc/zames/deploy.conf`
+
+Здесь хранятся домен и параметры веб-сервера, которые не передаются приложению:
+
+| Переменная | Пример |
+| --- | --- |
+| `ZAMES_DOMAIN` | `zames.example.com` |
+| `ZAMES_WEB_SERVER` | `caddy` или `nginx` |
+| `ZAMES_NGINX_MODE` | `inline` или `dropin` (только для nginx) |
+| `ZAMES_WEB_CONFIG` | `/etc/caddy/Caddyfile`, `/etc/nginx/nginx.conf` или `/etc/nginx/conf.d/zames.conf` |
+| `ZAMES_WEB_SERVICE` | `caddy` или `nginx` |
+| `ZAMES_TLS_CERT` | `/etc/letsencrypt/live/<домен>/fullchain.pem` (для nginx) |
+| `ZAMES_TLS_KEY` | `/etc/letsencrypt/live/<домен>/privkey.pem` (для nginx) |
+
+Настройки в `/etc/zames` создаются только на сервере. Они принадлежат `root`, имеют права `0600` и не попадают в git.
+
+### Caddy и nginx
+
+- **Caddy** сам получает и продлевает HTTPS-сертификат. Нужны DNS-записи на сервер и открытые порты 80 и 443.
+- **nginx, режим `dropin`**: блок сайта пишется в отдельный файл, например `/etc/nginx/conf.d/zames.conf`. Этот файл должен подключаться в основном конфиге nginx.
+- **nginx, режим `inline`**: блок сайта вставляется в основной конфиг `/etc/nginx/nginx.conf` внутрь `http { ... }`. Чужие блоки не меняются. Если какая-то программа перезаписывает основной конфиг nginx, используйте этот режим.
+
+Скрипт не запускает certbot и не трогает чужие сайты. Если домен уже описан в конфиге веб-сервера, уберите дубликат вручную. Перед изменением конфига делается копия в `/etc/zames/backups/`, после изменения проверяется конфиг и делается reload. При ошибке конфиг возвращается из копии.
+
+`webguard.py` управляет только своим блоком между маркерами:
 
 ```text
 # BEGIN zames managed block (do not edit; restored by zames-web-guard.timer)
@@ -196,36 +185,38 @@ curl -fsS "http://127.0.0.1:<PORT>/healthz"
 # END zames managed block
 ```
 
-При каждом запуске (установка, ручной запуск, таймер раз в минуту):
+Раз в минуту таймер проверяет, что блок на месте. Если блок пропал или устарел, `webguard.py` вернёт его и перезагрузит веб-сервер. Если всё в порядке, он ничего не делает.
 
-- если блок уже на месте и не изменился — ничего не делает, не делает reload;
-- если блока нет или он устарел — сохраняет копию конфига в `/etc/zames/backups/`, добавляет/заменяет **только свой** блок, чужие блоки остаются нетронутыми;
-- проверяет конфиг (`nginx -t` / `caddy validate` и для nginx `nginx -T` на включённость файла), затем делает `systemctl reload <web-service>`;
-- при ошибке проверки или reload возвращает конфиг из копии (или удаляет созданный файл), не оставляет сломанную конфигурацию. Если reload новой конфигурации не удался, пытается вернуть старую и перезагрузить её.
+## EVE SSO
 
-Ручной запуск и отключение таймера:
-
-```sh
-sudo systemctl start zames-web-guard.service
-sudo journalctl -u zames-web-guard.service -n 50 --no-pager
-sudo systemctl disable --now zames-web-guard.timer
-```
-
-После отключения таймера служба приложения продолжает работать; блок сайта остаётся в конфиге веб-сервера, но перестаёт автоматически восстанавливаться при перезаписи конфига сторонней программой. Включить обратно: `sudo systemctl enable --now zames-web-guard.timer`.
-
-### 7. Безопасность и ограничения
-
-- Служба работает от системного пользователя `zames` без login shell; systemd-юнит включает `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `RestrictSUIDSGID`, `MemoryDenyWriteExecute`, пустые capability-наборы и `HOST=127.0.0.1`.
-- Приложение не пишет на диск; настройки и секреты находятся в `/etc/zames/` с режимом `0600` и владельцем `root`.
-- R2Z2: непустой User-Agent с контактом, не больше 10 запросов/с, пауза 6 с после 404, долгая пауза после 403/429.
-- Внешние названия экранируются при выводе в HTML; security-заголовки и CSP задаются в блоке веб-сервера.
-- Не коммитьте `.env`, `zames.env`, `deploy.conf`, токены и приватные ключи. Для проверки перед push используйте `git status --short` и `git diff --cached`.
-- Docker-файлы в репозитории не используются системным деплоем; Docker Compose при необходимости остаётся отдельным ручным вариантом.
-
-## ESI SSO (опционально)
+Вход по желанию. Без него кнопка входа скрыта.
 
 1. Зарегистрируйте приложение на https://developers.eveonline.com/.
 2. Redirect URI: `https://<домен>/auth/callback`.
 3. Scopes: `esi-location.read_location.v1 esi-location.read_ship_type.v1`.
-4. Пропишите в `/etc/zames/zames.env`: `EVE_CLIENT_ID`, `EVE_CLIENT_SECRET`, `EVE_REDIRECT_URI`, `PUBLIC_URL` и перезапустите `sudo systemctl restart zames.service`.
-5. Токены и сессии хранятся только в памяти процесса; после рестарта нужно войти заново.
+4. Запустите `sudo zames` → «Изменить настройки» и включите EVE SSO, либо впишите значения в `/etc/zames/zames.env` и перезапустите службу.
+
+Токены и сессии хранятся только в памяти процесса. После перезапуска нужно войти снова.
+
+## Безопасность и ограничения
+
+- Служба работает от системного пользователя `zames` без login shell. В systemd-юните включены `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `RestrictSUIDSGID`, `MemoryDenyWriteExecute` и пустые наборы capability.
+- Приложение не пишет на диск. Настройки и секреты лежат в `/etc/zames` с правами `0600`.
+- R2Z2: непустой User-Agent с контактом, не больше 10 запросов в секунду. После 404 пауза 6 секунд, после 403 или 429 — долгая пауза.
+- Внешние названия экранируются перед выводом в HTML. Заголовки безопасности и CSP задаёт блок веб-сервера.
+- Не коммитьте `.env`, `zames.env`, `deploy.conf`, токены и приватные ключи.
+- Docker-файлы (`Dockerfile`, `docker-compose.yml`, `Caddyfile`, `.env.example`) остались от старого варианта. Новый `install.sh` их не использует.
+
+## Файлы в репозитории
+
+- `app.py` — сервер на Python: загрузка SDE, лента R2Z2, API, EVE SSO.
+- `index.html` — вся страница: карта, список, темы, поиск.
+- `bootstrap.sh` — установка одной командой через `curl`: скачивает репозиторий в `/opt/zames` и запускает `install.sh`.
+- `install.sh` — мастер установки и первичной настройки.
+- `deploy.sh` — обновление из GitHub с проверками и откатом.
+- `menu.sh` — интерактивное меню `zames`.
+- `webguard.py` — добавление и восстановление блока сайта в конфиге Caddy или nginx.
+- `systemd/` — шаблоны службы и таймера.
+- `deploy/` — примеры файлов настроек.
+- `tests/` — тесты на Python.
+- `docs/screenshots/` — скриншоты для этого описания.
