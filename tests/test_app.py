@@ -72,6 +72,35 @@ class ParseTests(Base):
         fresh = self.now - app.KEEP + 1
         self.assertIsNotNone(app.parse(mk_msg(11, fresh, 1, [7]), now=self.now))
 
+    def test_invalid_field_types_rejected(self):
+        msg = mk_msg(10, self.now - 60, 30000142, [7, 8])
+        msg["esi"]["solar_system_id"] = '30000142"><img src=x onerror=alert(1)>'
+        self.assertIsNone(app.parse(msg, now=self.now))
+        msg = mk_msg(10, self.now - 60, 30000142, [7, 8])
+        msg["killmail_id"] = {"bad": 1}
+        self.assertIsNone(app.parse(msg, now=self.now))
+        msg = mk_msg(10, self.now - 60, 30000142, [7, 8])
+        msg["esi"] = "not a dict"
+        self.assertIsNone(app.parse(msg, now=self.now))
+
+    def test_bad_isk_and_ids_ignored(self):
+        msg = mk_msg(10, self.now - 60, 30000142, [7, 8])
+        msg["zkb"]["totalValue"] = "lots"
+        msg["esi"]["attackers"][0]["character_id"] = {"bad": 1}
+        msg["esi"]["victim"]["ship_type_id"] = "bad"
+        k = app.parse(msg, now=self.now)
+        self.assertIsNotNone(k)
+        self.assertEqual(k["isk"], 0)
+        self.assertEqual(k["attackers"], {8})
+        self.assertIsNone(k["vship"])
+
+    def test_naive_kill_time_treated_as_utc(self):
+        msg = mk_msg(10, self.now - 60, 30000142, [7])
+        msg["esi"]["killmail_time"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(self.now - 60))
+        k = app.parse(msg, now=self.now)
+        self.assertIsNotNone(k)
+        self.assertAlmostEqual(k["ts"], self.now - 60, places=0)
+
     def test_excluded_alliance(self):
         msg = mk_msg(10, self.now, 1, [7, 8], alliances=[99004804, 123])
         self.assertIsNone(app.parse(msg, now=self.now))
@@ -230,6 +259,21 @@ class GangTests(Base):
         app.add(mk_kill(2, 3, self.now - 100, [1, 2, 3]))
         gs = app.gangs(self.now)
         self.assertEqual(gs[0]["trail"], [1, 2])
+
+
+class AuthHelperTests(Base):
+    def test_safe_return(self):
+        bad = (None, 5, "https://evil.example/", "//evil.example/", "/\\evil",
+               "/x\r\nSet-Cookie: a=b", "/x\x00")
+        for value in bad:
+            self.assertEqual(app.safe_return(value), "/")
+        self.assertEqual(app.safe_return("/?a=1#frag"), "/?a=1#frag")
+
+    def test_valid_id(self):
+        for value in (1, 30000142):
+            self.assertTrue(app.valid_id(value))
+        for value in (None, True, 0, -1, "1", 1.5):
+            self.assertFalse(app.valid_id(value))
 
 
 if __name__ == "__main__":

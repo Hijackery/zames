@@ -1,7 +1,7 @@
 """Замес: веб-страница о крупных боях в EVE Online. Только stdlib."""
-import base64, gzip, json, os, re, secrets, threading, time, urllib.error, urllib.request
+import base64, gzip, json, math, os, re, secrets, threading, time, urllib.error, urllib.request
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timezone
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlencode, urljoin, urlparse, parse_qs
@@ -25,6 +25,7 @@ EXCLUDE = {int(x) for x in os.getenv("EXCLUDE_ALLIANCES", "99004804").split(",")
 HOST = os.getenv("HOST", "0.0.0.0")
 PORT = int(os.getenv("PORT", 8080))
 MAX_SESSIONS = int(os.getenv("MAX_SESSIONS", 500))
+MAX_AUTH_STATES = 1000
 
 EVE_CLIENT_ID = os.getenv("EVE_CLIENT_ID", "").strip()
 EVE_CLIENT_SECRET = os.getenv("EVE_CLIENT_SECRET", "").strip()
@@ -40,6 +41,7 @@ types_cache = {}
 blob_salt = secrets.token_hex(8)
 
 map_gz = None
+map_raw = None
 lock = threading.RLock()
 recent = {}
 active, ended = {}, []
@@ -48,18 +50,25 @@ status = {"last_ok": 0, "seq": 0, "map": False}
 fights_cache = {"ts": 0, "raw": b"", "gz": b""}
 
 
-def http(url, data=None, headers=None, timeout=15):
+def http(url, data=None, headers=None, timeout=15, limit=2_000_000):
     h = {"User-Agent": UA, "Content-Type": "application/json",
          "X-Compatibility-Date": "2026-08-01"}
     if headers:
         h.update(headers)
     req = urllib.request.Request(url, data, h)
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.load(r)
+        raw = r.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError("response too large")
+    return json.loads(raw)
 
 
 def excluded(k):
     return bool(k.get("alliances") & EXCLUDE)
+
+
+def valid_id(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
 def safe_return(ret):
@@ -72,31 +81,42 @@ def safe_return(ret):
 
 def parse(msg, now=None):
     try:
-        esi, zkb = msg.get("esi") or {}, msg.get("zkb") or {}
-        if not esi or zkb.get("npc"):
+        if not isinstance(msg, dict):
+            return None
+        esi, zkb = msg.get("esi"), msg.get("zkb")
+        if not isinstance(esi, dict) or not isinstance(zkb, dict) or not esi or zkb.get("npc"):
             return None
         tm = esi.get("killmail_time")
-        if not isinstance(tm, str):
+        if not isinstance(tm, str) or len(tm) > 64:
             return None
-        ts = datetime.fromisoformat(tm.replace("Z", "+00:00")).timestamp()
+        when = datetime.fromisoformat(tm.replace("Z", "+00:00"))
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        ts = when.timestamp()
         now_ts = time.time() if now is None else now
         if now_ts - ts > KEEP or ts - now_ts > 300:
             return None
-        attackers = [p for p in (esi.get("attackers") or []) if isinstance(p, dict)]
+        raw_attackers = esi.get("attackers")
+        attackers = [p for p in raw_attackers if isinstance(p, dict)] if isinstance(raw_attackers, list) else []
         victim = esi.get("victim") if isinstance(esi.get("victim"), dict) else {}
         sid = esi.get("solar_system_id")
         kid = msg.get("killmail_id")
-        if sid is None or kid is None:
+        if not valid_id(sid) or not valid_id(kid):
             return None
+        isk = zkb.get("totalValue", 0)
+        if isinstance(isk, bool) or not isinstance(isk, (int, float)) or not math.isfinite(isk) or isk < 0:
+            isk = 0
+        vship = victim.get("ship_type_id")
+        if not valid_id(vship):
+            vship = None
         people = [victim] + attackers
-        k = {"id": kid, "system": sid, "ts": ts,
-             "isk": zkb.get("totalValue", 0),
-             "victim": victim.get("character_id"),
-             "vship": victim.get("ship_type_id"),
-             "aships": dict(Counter(p.get("ship_type_id") for p in attackers if p.get("ship_type_id"))),
-             "pilots": {p["character_id"] for p in people if p.get("character_id")},
-             "attackers": {p["character_id"] for p in attackers if p.get("character_id")},
-             "alliances": {p["alliance_id"] for p in people if p.get("alliance_id")}}
+        k = {"id": kid, "system": sid, "ts": ts, "isk": isk,
+             "victim": victim.get("character_id") if valid_id(victim.get("character_id")) else None,
+             "vship": vship,
+             "aships": dict(Counter(p.get("ship_type_id") for p in attackers if valid_id(p.get("ship_type_id")))),
+             "pilots": {p["character_id"] for p in people if valid_id(p.get("character_id"))},
+             "attackers": {p["character_id"] for p in attackers if valid_id(p.get("character_id"))},
+             "alliances": {p["alliance_id"] for p in people if valid_id(p.get("alliance_id"))}}
         if excluded(k):
             return None
         return k
@@ -280,7 +300,7 @@ def build_fights(now=None):
 
 
 def load_map():
-    global map_gz
+    global map_gz, map_raw
     def raw(url):
         req = urllib.request.Request(url, headers={"User-Agent": UA})
         with urllib.request.urlopen(req, timeout=90) as r:
@@ -310,6 +330,7 @@ def load_map():
             with lock:
                 systems.update(local)
                 map_gz = gzip.compress(payload)
+                map_raw = payload
             status["map"] = True
             print("SDE loaded:", len(rows), "systems,", len(gates), "gates", flush=True)
         except Exception as e:
@@ -324,6 +345,8 @@ def sso_endpoints():
     try:
         meta = http("https://login.eveonline.com/.well-known/oauth-authorization-server")
         urls = (meta["authorization_endpoint"], meta["token_endpoint"])
+        if not all(isinstance(u, str) and urlparse(u).scheme == "https" for u in urls):
+            raise ValueError("SSO endpoints must use https")
         sso_meta = {"urls": urls, "ts": time.time()}
         return urls
     except Exception as e:
@@ -362,7 +385,7 @@ def new_session(tok):
     with lock:
         while len(sessions) >= MAX_SESSIONS:
             sessions.pop(next(iter(sessions)))
-        sessions[sid] = {"character_id": cid, "name": name,
+        sessions[sid] = {"character_id": cid, "name": name, "lock": threading.Lock(),
                          "access_token": tok["access_token"],
                          "refresh_token": tok.get("refresh_token", ""),
                          "expires_at": time.time() + int(tok.get("expires_in", 1199)),
@@ -484,6 +507,7 @@ def analyze():
 
 class Web(BaseHTTPRequestHandler):
     server_version = "zames"
+    timeout = 30
 
     def version_string(self):
         return "zames"
@@ -579,18 +603,15 @@ class Web(BaseHTTPRequestHandler):
             self.send(body, "application/json", 200, headers)
             return
         if path == "/api/map":
-            if map_gz is None:
+            raw, packed = map_raw, map_gz
+            if raw is None or packed is None:
                 self.send(b"loading", "text/plain", 503)
                 return
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Encoding", "gzip")
-            self.send_header("Content-Length", str(len(map_gz)))
-            self.send_header("Cache-Control", "public, max-age=3600")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.end_headers()
-            if self.command != "HEAD":
-                self.wfile.write(map_gz)
+            headers = {"Cache-Control": "public, max-age=3600", "Vary": "Accept-Encoding"}
+            body = raw
+            if "gzip" in (self.headers.get("Accept-Encoding") or "").lower():
+                body, headers["Content-Encoding"] = packed, "gzip"
+            self.send(body, "application/json", 200, headers)
             return
         if path == "/healthz":
             payload = {**status, "feed_ok": ok, "sso": SSO_ENABLED,
@@ -603,7 +624,9 @@ class Web(BaseHTTPRequestHandler):
             with lock:
                 sess = sessions.get(tok) if tok else None
             if sess:
-                info = session_user(sess)
+                sess_lock = sess.setdefault("lock", threading.Lock())
+                with sess_lock:
+                    info = session_user(sess)
                 if info:
                     body.update(info)
                 else:
@@ -622,10 +645,12 @@ class Web(BaseHTTPRequestHandler):
             ret = safe_return(qs.get("return", ["/"])[0])
             redirect_uri = self.callback_url()
             with lock:
-                auth_states[state] = (now + 600, redirect_uri, ret)
                 for s, v in list(auth_states.items()):
                     if v[0] < now:
                         auth_states.pop(s, None)
+                while len(auth_states) >= MAX_AUTH_STATES:
+                    auth_states.pop(next(iter(auth_states)))
+                auth_states[state] = (now + 600, redirect_uri, ret)
             auth_url, _ = sso_endpoints()
             query = urlencode({"response_type": "code", "client_id": EVE_CLIENT_ID,
                                "redirect_uri": redirect_uri, "scope": SSO_SCOPES,
