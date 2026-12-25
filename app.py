@@ -1,5 +1,5 @@
 """Замес: веб-страница о крупных боях в EVE Online. Только stdlib."""
-import base64, gzip, json, os, secrets, threading, time, urllib.error, urllib.request
+import base64, gzip, json, os, re, secrets, threading, time, urllib.error, urllib.request
 from collections import Counter
 from datetime import datetime
 from http.cookies import SimpleCookie
@@ -79,7 +79,8 @@ def parse(msg, now=None):
         if not isinstance(tm, str):
             return None
         ts = datetime.fromisoformat(tm.replace("Z", "+00:00")).timestamp()
-        if (time.time() if now is None else now) - ts > KEEP:
+        now_ts = time.time() if now is None else now
+        if now_ts - ts > KEEP or ts - now_ts > 300:
             return None
         attackers = [p for p in (esi.get("attackers") or []) if isinstance(p, dict)]
         victim = esi.get("victim") if isinstance(esi.get("victim"), dict) else {}
@@ -482,6 +483,11 @@ def analyze():
 
 
 class Web(BaseHTTPRequestHandler):
+    server_version = "zames"
+
+    def version_string(self):
+        return "zames"
+
     def send(self, body, ctype, code=200, headers=None):
         self.send_response(code)
         self.send_header("Content-Type", ctype + "; charset=utf-8")
@@ -499,30 +505,43 @@ class Web(BaseHTTPRequestHandler):
         self.send_header("Location", loc)
         self.send_header("Content-Length", "0")
         for k, v in (headers or {}).items():
-            self.send_header(k, v)
+            values = v if isinstance(v, (list, tuple)) else [v]
+            for item in values:
+                self.send_header(k, item)
         self.end_headers()
 
-    def cookie_token(self):
+    def cookie(self, name):
         raw = self.headers.get("Cookie")
         if not raw:
             return None
         try:
             c = SimpleCookie(raw)
-            m = c.get("zames_session")
+            m = c.get(name)
             return m.value if m else None
         except Exception:
             return None
 
+    def cookie_token(self):
+        return self.cookie("zames_session")
+
     def secure_cookie(self):
         return (self.headers.get("X-Forwarded-Proto", "").lower() == "https"
                 or PUBLIC_URL.startswith("https://"))
+
+    def cookie_attrs(self, max_age, path="/"):
+        attrs = f"HttpOnly; SameSite=Lax; Path={path}; Max-Age={max_age}"
+        if self.secure_cookie():
+            attrs += "; Secure"
+        return attrs
 
     def callback_url(self):
         if EVE_REDIRECT_URI:
             return EVE_REDIRECT_URI
         if PUBLIC_URL:
             return PUBLIC_URL + "/auth/callback"
-        host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "localhost"
+        host = (self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "").strip()
+        if len(host) > 255 or not re.fullmatch(r"[A-Za-z0-9.-]+(?::[0-9]{1,5})?", host):
+            host = "localhost"
         proto = "https" if self.secure_cookie() else "http"
         return f"{proto}://{host}/auth/callback"
 
@@ -568,6 +587,7 @@ class Web(BaseHTTPRequestHandler):
             self.send_header("Content-Encoding", "gzip")
             self.send_header("Content-Length", str(len(map_gz)))
             self.send_header("Cache-Control", "public, max-age=3600")
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(map_gz)
@@ -580,7 +600,8 @@ class Web(BaseHTTPRequestHandler):
         if path == "/api/me":
             body = {"sso": SSO_ENABLED}
             tok = self.cookie_token()
-            sess = sessions.get(tok) if tok else None
+            with lock:
+                sess = sessions.get(tok) if tok else None
             if sess:
                 info = session_user(sess)
                 if info:
@@ -609,7 +630,8 @@ class Web(BaseHTTPRequestHandler):
             query = urlencode({"response_type": "code", "client_id": EVE_CLIENT_ID,
                                "redirect_uri": redirect_uri, "scope": SSO_SCOPES,
                                "state": state})
-            self.redirect(auth_url + "?" + query)
+            self.redirect(auth_url + "?" + query,
+                          {"Set-Cookie": f"zames_oauth={state}; {self.cookie_attrs(600, '/auth')}"})
             return
         if path == "/auth/callback":
             if not SSO_ENABLED:
@@ -619,8 +641,11 @@ class Web(BaseHTTPRequestHandler):
             code = qs.get("code", [""])[0]
             with lock:
                 st = auth_states.pop(state, None)
-            if not st or st[0] < now or not code:
-                self.redirect("/?login=error")
+            clear_state = f"zames_oauth=; {self.cookie_attrs(0, '/auth')}"
+            saved_state = self.cookie("zames_oauth")
+            if (not st or st[0] < now or not code or not saved_state
+                    or not secrets.compare_digest(saved_state, state)):
+                self.redirect("/?login=error", {"Set-Cookie": clear_state})
                 return
             try:
                 tok = sso_token({"grant_type": "authorization_code", "code": code,
@@ -630,19 +655,20 @@ class Web(BaseHTTPRequestHandler):
                     raise ValueError("no character")
             except Exception as e:
                 print("SSO callback:", type(e).__name__, flush=True)
-                self.redirect("/?login=error")
+                self.redirect("/?login=error", {"Set-Cookie": clear_state})
                 return
-            attrs = "HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000"
-            if self.secure_cookie():
-                attrs += "; Secure"
-            self.redirect(st[2] + "?login=ok", {"Set-Cookie": f"zames_session={sid}; {attrs}"})
+            base, _, frag = st[2].partition("#")
+            base += ("&" if "?" in base else "?") + "login=ok"
+            self.redirect(base + ("#" + frag if frag else ""),
+                          {"Set-Cookie": [f"zames_session={sid}; {self.cookie_attrs(2592000)}",
+                                          clear_state]})
             return
         if path == "/auth/logout":
             tok = self.cookie_token()
             if tok:
                 with lock:
                     sessions.pop(tok, None)
-            self.redirect("/", {"Set-Cookie": "zames_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"})
+            self.redirect("/", {"Set-Cookie": f"zames_session=; {self.cookie_attrs(0)}"})
             return
         self.send(b"not found", "text/plain", 404)
 
