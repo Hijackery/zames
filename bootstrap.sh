@@ -3,10 +3,11 @@ set -Eeuo pipefail
 
 # Zames: установка на VPS одной командой.
 #
-#   curl -fsSL https://raw.githubusercontent.com/Hijackery/zames/main/bootstrap.sh | sudo bash
+#   curl -fsSL https://raw.githubusercontent.com/Hijackery/zames/main/bootstrap.sh | sudo bash -s -- --domain zames.example.com --contact me@example.com --web-server caddy --web-service caddy
 #
-# Скрипт скачивает репозиторий в /opt/zames и запускает мастер установки.
-# Репозиторий публичный: токены, SSH-ключи и deploy key не нужны.
+# Скрипт скачивает репозиторий в /opt/zames и запускает установщик install.sh.
+# install.sh не задаёт вопросов: все значения передаются параметрами
+# (после "bash -s -- ...") или переменными окружения.
 
 REPO_OWNER="Hijackery"
 REPO_NAME="zames"
@@ -22,17 +23,22 @@ usage() {
     cat <<EOF
 Установка Zames на VPS одной командой.
 
-  curl -fsSL https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/main/bootstrap.sh | sudo bash
+  curl -fsSL https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/main/bootstrap.sh | sudo bash -s -- --domain <домен> --contact <email> --web-server <caddy|nginx> --web-service <служба>
 
-Параметры (после bash -s -- ...):
+Параметры bootstrap:
   --dir <путь>      каталог установки (по умолчанию /opt/zames)
   -h, --help        эта справка
+  --                всё, что идёт после, передаётся install.sh (см. install.sh --help)
+
+Переменные окружения: ZAMES_DOMAIN, CONTACT, ZAMES_WEB_SERVER,
+ZAMES_WEB_SERVICE и другие параметры install.sh (см. install.sh --help).
 
 Скрипт скачивает публичный репозиторий ${REPO_OWNER}/${REPO_NAME}
-в каталог установки и запускает мастер install.sh.
+в каталог установки и запускает установщик install.sh.
 EOF
 }
 
+INSTALL_ARGS=()
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --dir)
@@ -44,13 +50,19 @@ while [ "$#" -gt 0 ]; do
             usage
             exit 0
             ;;
+        --)
+            shift
+            INSTALL_ARGS+=("$@")
+            break
+            ;;
         *)
-            die "неизвестный параметр: $1 (см. --help)"
+            INSTALL_ARGS+=("$1")
+            shift
             ;;
     esac
 done
 
-[ "$(id -u)" -eq 0 ] || die "запустите через sudo: curl -fsSL https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/main/bootstrap.sh | sudo bash"
+[ "$(id -u)" -eq 0 ] || die "запустите через sudo: curl -fsSL https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/main/bootstrap.sh | sudo bash -s -- --help"
 [[ "$INSTALL_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]] || die "недопустимый путь установки: $INSTALL_DIR"
 case "/$INSTALL_DIR/" in
     */../*) die "недопустимый путь установки: $INSTALL_DIR" ;;
@@ -60,21 +72,11 @@ for cmd in git curl; do
     command -v "$cmd" >/dev/null 2>&1 || die "не найдена команда: $cmd (установите: sudo apt install $cmd)"
 done
 
-# Свой терминал: когда скрипт пришёл через curl | bash, stdin занят трубой,
-# а мастеру установки нужно читать ответы с клавиатуры.
-if exec 3</dev/tty 2>/dev/null; then
-    exec <&3
-    exec 3<&-
-else
-    die "нужен терминал: запустите команду в SSH-сессии, а не из скрипта"
-fi
-
 if [ -d "$INSTALL_DIR/.git" ]; then
     echo "[bootstrap] репозиторий уже есть: $INSTALL_DIR"
-    echo "[bootstrap] запускаю мастер изменения настроек"
     chown -R root:root "$INSTALL_DIR"
     export ZAMES_INSTALL_DIR="$INSTALL_DIR"
-    exec bash "$INSTALL_DIR/install.sh"
+    exec bash "$INSTALL_DIR/install.sh" ${INSTALL_ARGS[@]+"${INSTALL_ARGS[@]}"}
 fi
 
 if [ -e "$INSTALL_DIR" ]; then
@@ -89,7 +91,7 @@ fi
 
 chown -R root:root "$INSTALL_DIR"
 
-echo "[bootstrap] репозиторий готов, запускаю мастер установки"
+echo "[bootstrap] репозиторий готов, запускаю установщик install.sh"
 echo
 export ZAMES_INSTALL_DIR="$INSTALL_DIR"
-exec bash "$INSTALL_DIR/install.sh"
+exec bash "$INSTALL_DIR/install.sh" ${INSTALL_ARGS[@]+"${INSTALL_ARGS[@]}"}

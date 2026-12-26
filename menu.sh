@@ -32,25 +32,8 @@ read_file_value() {
         | tail -n 1 | tr -d '\r' | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//"
 }
 
-ask_yes_no() {
-    local prompt="$1" default="${2:-n}" answer
-    while true; do
-        if ! IFS= read -r -p "$prompt [$default]: " answer; then
-            echo
-            return 1
-        fi
-        answer="${answer:-$default}"
-        case "$answer" in
-            y|Y|yes|YES|Yes|д|Д|да|ДА|Да) return 0 ;;
-            n|N|no|NO|No|н|Н|нет|НЕТ|Нет) return 1 ;;
-            *) echo "Введите да или нет." ;;
-        esac
-    done
-}
-
-pause() {
-    local _unused
-    IFS= read -r -p "Нажмите Enter для продолжения..." _unused || true
+ensure_tty() {
+    [ -t 0 ] || die "меню вводит команды с клавиатуры; запустите его в терминале: sudo zames"
 }
 
 load_port() {
@@ -166,10 +149,11 @@ rollback_app() {
     }
     old="$(git -C "$APP_DIR" rev-parse HEAD)"
     branch="$(git -C "$APP_DIR" symbolic-ref --quiet --short HEAD 2>/dev/null || echo '?')"
-    if ! ask_yes_no "Сбросить $APP_DIR с $old на $target и перезапустить службу?" n; then
-        echo "Отменено."
-        return 0
-    fi
+    IFS= read -r -p "Сбросить $APP_DIR с $old на $target и перезапустить службу? [n]: " answer || return 1
+    case "${answer:-n}" in
+        y|Y|yes|YES|д|Д|да|ДА) ;;
+        *) echo "Отменено."; return 0 ;;
+    esac
     if ! git -C "$APP_DIR" reset --hard "$target"; then
         warn "git reset --hard не удался"
         return 1
@@ -205,7 +189,6 @@ manage_guard() {
                     warn "webguard завершился с ошибкой; смотрите логи"
                 fi
                 journalctl -u "$GUARD_SERVICE" -n 20 --no-pager 2>&1 || true
-                pause
                 ;;
             2)
                 if systemctl enable --now "$GUARD_TIMER"; then
@@ -213,7 +196,6 @@ manage_guard() {
                 else
                     warn "не удалось включить таймер"
                 fi
-                pause
                 ;;
             3)
                 if systemctl disable --now "$GUARD_TIMER"; then
@@ -221,11 +203,9 @@ manage_guard() {
                 else
                     warn "не удалось отключить таймер"
                 fi
-                pause
                 ;;
             4)
                 journalctl -u "$GUARD_SERVICE" -n 40 --no-pager 2>&1 || true
-                pause
                 ;;
             5|"") return 0 ;;
             *) echo "Неверный выбор." ;;
@@ -239,35 +219,28 @@ menu_loop() {
         echo
         echo "=== Zames: меню управления ==="
         echo "1) Статус и healthcheck"
-        echo "2) Изменить настройки (мастер установки)"
-        echo "3) Обновить из GitHub"
-        echo "4) Перезапустить приложение"
-        echo "5) Откатить на предыдущий коммит"
-        echo "6) Защита конфига веб-сервера (таймер)"
-        echo "7) Логи"
-        echo "8) Показать настройки без секретов"
-        echo "9) Выход"
+        echo "2) Обновить из GitHub"
+        echo "3) Перезапустить приложение"
+        echo "4) Откатить на предыдущий коммит"
+        echo "5) Защита конфига веб-сервера (таймер)"
+        echo "6) Логи"
+        echo "7) Показать настройки без секретов"
+        echo "8) Выход"
+        echo "Настройки меняются параметрами install.sh (см. sudo bash $APP_DIR/install.sh --help)."
         IFS= read -r -p "Выбор: " choice || break
         case "$choice" in
-            1) show_status; pause ;;
+            1) show_status ;;
             2)
-                if ! ZAMES_INSTALL_DIR="$APP_DIR" bash "$APP_DIR/install.sh"; then
-                    warn "мастер установки завершился с ошибкой"
-                fi
-                pause
-                ;;
-            3)
                 if ! bash "$APP_DIR/deploy.sh"; then
                     warn "обновление не удалось; проверьте вывод выше"
                 fi
-                pause
                 ;;
-            4) restart_app || true; pause ;;
-            5) rollback_app || true; pause ;;
-            6) manage_guard ;;
-            7) show_logs; pause ;;
-            8) show_config; pause ;;
-            9|q|Q|"") break ;;
+            3) restart_app || true ;;
+            4) rollback_app || true ;;
+            5) manage_guard ;;
+            6) show_logs ;;
+            7) show_config ;;
+            8|q|Q|"") break ;;
             *) echo "Неверный выбор." ;;
         esac
     done
@@ -278,13 +251,17 @@ usage() {
 Использование:
   sudo zames                 интерактивное меню
   sudo zames status          статус и healthcheck
-  sudo zames settings        мастер изменения настроек и переустановки
   sudo zames update          обновление из GitHub (deploy.sh)
   sudo zames restart         перезапуск приложения с healthcheck
   sudo zames rollback        ручной откат на выбранный коммит
   sudo zames guard           управление таймером webguard
   sudo zames logs            последние логи
   sudo zames config          настройки без секретов
+
+Настройки меняются через install.sh без вопросов, например:
+  sudo bash /opt/zames/install.sh --domain zames.example.com --contact me@example.com \
+       --web-server caddy --web-service caddy
+Подробнее: sudo bash /opt/zames/install.sh --help
 EOF
 }
 
@@ -301,7 +278,6 @@ fi
 case "${1:-}" in
     ""|menu) menu_loop ;;
     status) show_status ;;
-    settings) ZAMES_INSTALL_DIR="$APP_DIR" exec bash "$APP_DIR/install.sh" ;;
     update) exec bash "$APP_DIR/deploy.sh" ;;
     restart) restart_app ;;
     rollback) rollback_app ;;

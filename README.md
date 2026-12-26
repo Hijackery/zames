@@ -1,48 +1,3 @@
-# Где сейчас замес?
-
-Интерактивная карта New Eden для EVE Online. На карте видно, где сейчас идут крупные бои, где летают ганги и где за последние полчаса было больше всего потерь. Данные берутся из живой ленты zKillboard R2Z2, карта и названия — из SDE и ESI.
-
-Это неофициальный некоммерческий проект сообщества DarkSide.
-
-[![Карта боёв, светлая тема](docs/screenshots/desktop-light.webp)](https://raw.githubusercontent.com/Hijackery/zames/main/docs/screenshots/desktop-light.webp)
-
-| Тёмная тема | Очень тёмная тема |
-| --- | --- |
-| [![Тёмная тема](docs/screenshots/desktop-dark.webp)](https://raw.githubusercontent.com/Hijackery/zames/main/docs/screenshots/desktop-dark.webp) | [![Очень тёмная тема](docs/screenshots/desktop-deep.webp)](https://raw.githubusercontent.com/Hijackery/zames/main/docs/screenshots/desktop-deep.webp) |
-
-| Раскрытая карточка боя и ползунки фильтров |
-| --- |
-| [![Раскрытая карточка боя с кораблями и ползунки фильтров](docs/screenshots/desktop-details.webp)](https://raw.githubusercontent.com/Hijackery/zames/main/docs/screenshots/desktop-details.webp) |
-
-| Мобильная версия, светлая тема | Мобильная версия, тёмная тема |
-| --- | --- |
-| [![Мобильная версия, светлая тема](docs/screenshots/mobile-light.webp)](https://raw.githubusercontent.com/Hijackery/zames/main/docs/screenshots/mobile-light.webp) | [![Мобильная версия, тёмная тема](docs/screenshots/mobile-dark.webp)](https://raw.githubusercontent.com/Hijackery/zames/main/docs/screenshots/mobile-dark.webp) |
-
-Скриншоты выше кликабельные: нажмите на любой, он откроется в полном размере (1440×900 для десктопа, 1440×1080 для кадра с раскрытой карточкой, 390×1671 для мобильной версии). В браузере масштаб можно увеличить: Ctrl + «плюс» на компьютере или щипок двумя пальцами на телефоне.
-
-## Что умеет
-
-- Карта всех систем и стар-гейтов New Eden. Есть подписи регионов, зум, панорама и плавный перелёт к системе.
-- Бои: от 10 потерь и 20 пилотов в системе за 15 минут. Пороги можно изменить.
-- Ганги: от 3 до 40 пилотов с общими киллами за 30 минут. Пороги тоже настраиваются.
-- Исключение альянсов: по умолчанию скрыт альянс 99004804.
-- Поиск системы и фильтр «не дальше N прыжков» от неё.
-- Гибкие фильтры: тип событий, безопасность (можно несколько сразу), минимум пилотов, потерь и ущерба, регион, альянс и период потерь (15 минут, 30 минут, 1, 3 или 6 часов). Пороги и период — на ползунках в одном стиле. Состояние фильтров сохраняется в ссылке, кнопка «Сбросить всё» очищает все условия.
-- Лента боёв всегда показывает все активные бои и ганги, даже если фильтр скрыл их на карте.
-- Карточка боя или ганга раскрывается по клику: типы кораблей потерь и атаки с иконками. Название системы ведёт на её страницу на zKillboard.
-- Три темы: светлая, тёмная и очень тёмная.
-- Вход через EVE SSO по желанию. Если войти, на карте появится ваша текущая система.
-- Один файл `index.html` без сборки. Сервер написан на Python и использует только стандартную библиотеку.
-
-## Запуск локально
-
-```sh
-# CONTACT обязателен для R2Z2
-CONTACT="you@example.com" python3 -u app.py
-```
-
-Откройте http://127.0.0.1:8080. Карта загрузится за несколько секунд. Лента докачает 10 минут истории (`BACKFILL=600`).
-
 Тесты:
 
 ```sh
@@ -53,24 +8,43 @@ python3 -m unittest discover -s tests
 
 Нужны: Linux с systemd, `git`, `curl`, `python3` 3.8+, установленный Caddy или nginx с HTTPS и домен, направленный на IP сервера. Вход по SSH под `root` не нужен.
 
+Установщик `install.sh` работает без вопросов. Все значения задаются параметрами или переменными окружения.
+
 Зайдите на сервер обычным пользователем с `sudo` и выполните:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Hijackery/zames/main/bootstrap.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/Hijackery/zames/main/bootstrap.sh | sudo bash -s -- --domain zames.example.com --contact me@example.com --web-server caddy --web-service caddy
 ```
 
-Скрипт скачает репозиторий в `/opt/zames` и запустит мастер.
+Скрипт скачает репозиторий в `/opt/zames` и запустит установщик.
 
-Мастер спросит домен, контакт для zKillboard, локальный порт и веб-сервер (`caddy` или `nginx`) с путём к его конфигу. Остальные вопросы можно пропустить клавишей Enter. Перед каждым вопросом есть подсказка, где взять значение.
+Обязательные значения:
 
-Проверка:
+| Параметр | Переменная | Что это |
+| --- | --- | --- |
+| `--domain` | `ZAMES_DOMAIN` | домен сайта, например `zames.example.com` |
+| `--contact` | `CONTACT` | email или ник для zKillboard R2Z2 |
+| `--web-server` | `ZAMES_WEB_SERVER` | `caddy` или `nginx` |
+| `--web-service` | `ZAMES_WEB_SERVICE` | имя systemd-службы веб-сервера, обычно `caddy` или `nginx` |
+
+Если обязательного значения нет, установщик завершается с ошибкой и пишет, что именно указать. Остальные значения необязательны: порт, конфиг веб-сервера, сертификаты nginx, пороги приложения и EVE SSO.
+
+Почти все параметры можно задать и переменными окружения, например:
+
+```sh
+sudo ZAMES_DOMAIN=zames.example.com CONTACT=me@example.com ZAMES_WEB_SERVER=caddy ZAMES_WEB_SERVICE=caddy bash install.sh
+```
+
+Полный список: `bash install.sh --help`. Проверка значений без установки: `bash install.sh --dry-run ...` с теми же параметрами.
+
+Проверка после установки:
 
 ```sh
 sudo zames status
 curl -I https://<домен>/
 ```
 
-Можно и вручную: `git clone https://github.com/Hijackery/zames.git ~/zames && cd ~/zames && sudo bash install.sh`.
+Можно и вручную: `git clone https://github.com/Hijackery/zames.git ~/zames && cd ~/zames && sudo bash install.sh --domain ... --contact ... --web-server ... --web-service ...`.
 
 Код лежит в `/opt/zames`, настройки — в `/etc/zames`. Служба `zames.service` слушает только `127.0.0.1:<PORT>`.
 
@@ -85,20 +59,18 @@ sudo zames
 Откроется меню:
 
 1. Статус и healthcheck.
-2. Изменить настройки — снова запускает мастер установки. Текущие значения станут значениями по умолчанию, Enter оставляет их без изменений. Файлы в `/etc/zames` обновляются, служба перезапускается.
-3. Обновить из GitHub — запускает `deploy.sh`.
-4. Перезапустить приложение с проверкой healthcheck.
-5. Откатить на предыдущий коммит.
-6. Управлять защитой конфига веб-сервера (таймер `zames-web-guard.timer`): запустить проверку, включить или отключить таймер, посмотреть логи.
-7. Показать логи служб.
-8. Показать настройки без секретов.
-9. Выход.
+2. Обновить из GitHub — запускает `deploy.sh`.
+3. Перезапустить приложение с проверкой healthcheck.
+4. Откатить на предыдущий коммит.
+5. Управлять защитой конфига веб-сервера (таймер `zames-web-guard.timer`): запустить проверку, включить или отключить таймер, посмотреть логи.
+6. Показать логи служб.
+7. Показать настройки без секретов.
+8. Выход.
 
 Те же действия можно запускать одной командой:
 
 ```sh
 sudo zames status      # статус и healthcheck
-sudo zames settings    # мастер изменения настроек
 sudo zames update      # обновление из GitHub
 sudo zames restart     # перезапуск с healthcheck
 sudo zames rollback    # откат на выбранный коммит
@@ -106,6 +78,8 @@ sudo zames guard       # управление таймером webguard
 sudo zames logs        # последние логи
 sudo zames config      # настройки без секретов
 ```
+
+Настройки меняются повторным запуском `install.sh` с новыми параметрами. Текущие значения из `/etc/zames` становятся значениями по умолчанию, служба перезапускается.
 
 ## Обновление и откат
 
@@ -129,7 +103,7 @@ sudo bash /opt/zames/deploy.sh
 
 Если обновлений нет, служба не перезапускается: скрипт только проверяет, что она активна и здорова.
 
-Если обновление изменило файлы в `systemd/`, один раз выполните `sudo bash /opt/zames/install.sh`: мастер заново создаст юниты. Настройки в `/etc/zames` при этом не сбрасываются.
+Если обновление изменило файлы в `systemd/`, один раз выполните `sudo bash /opt/zames/install.sh` с прежними параметрами: установщик заново создаст юниты. Настройки в `/etc/zames` при этом не сбрасываются.
 
 Ручной откат есть в меню или через `sudo zames rollback`. Можно и так:
 
@@ -203,7 +177,7 @@ sudo systemctl restart zames.service
 1. Зарегистрируйте приложение на https://developers.eveonline.com/.
 2. Redirect URI: `https://<домен>/auth/callback`.
 3. Scopes: `esi-location.read_location.v1 esi-location.read_ship_type.v1`.
-4. Запустите `sudo zames` → «Изменить настройки» и включите EVE SSO, либо впишите значения в `/etc/zames/zames.env` и перезапустите службу.
+4. Укажите значения при запуске `install.sh`: `--eve-client-id`, `--eve-client-secret`, `--eve-redirect-uri`, `--public-url` (или переменные `EVE_CLIENT_ID`, `EVE_CLIENT_SECRET`, `EVE_REDIRECT_URI`, `PUBLIC_URL`), затем перезапустите службу.
 
 Токены и сессии хранятся только в памяти процесса. После перезапуска нужно войти снова.
 
@@ -221,7 +195,7 @@ sudo systemctl restart zames.service
 - `app.py` — сервер на Python: загрузка SDE, лента R2Z2, API, EVE SSO.
 - `index.html` — вся страница: карта, список, темы, поиск.
 - `bootstrap.sh` — установка одной командой через `curl`: скачивает репозиторий в `/opt/zames` и запускает `install.sh`.
-- `install.sh` — мастер установки и первичной настройки.
+- `install.sh` — установщик и первичная настройка без вопросов, по параметрам и переменным окружения.
 - `deploy.sh` — обновление из GitHub с проверками и откатом.
 - `menu.sh` — интерактивное меню `zames`.
 - `webguard.py` — добавление и восстановление блока сайта в конфиге Caddy или nginx.
