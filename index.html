@@ -100,9 +100,10 @@ h1{margin:0;font:700 18px/1 var(--narrow);letter-spacing:.09em;text-transform:up
 .pilot-sys b{color:var(--fg);font-weight:600}
 .logout{display:inline-flex;align-items:center;min-height:24px;padding:3px 2px;color:var(--dim);font-size:12px;text-decoration:none;border-bottom:1px dotted var(--line2);white-space:nowrap}
 .logout:hover{color:var(--hot);border-color:var(--hot)}
-.workspace{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) clamp(400px,38vw,600px)}
+.workspace{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) clamp(460px,44vw,680px)}
 .map-stage{position:relative;min-width:0;min-height:0;overflow:hidden;background:radial-gradient(ellipse at 50% 45%,var(--map-glow),transparent 62%),linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px),var(--map-bg);background-size:auto,48px 48px,48px 48px,auto}
 #map{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#map.over-event{cursor:pointer}
 #map.dragging{cursor:grabbing}
 #map:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .map-tools{position:absolute;top:12px;left:12px;display:flex;flex-direction:column;gap:5px;z-index:3}
@@ -124,7 +125,11 @@ h1{margin:0;font:700 18px/1 var(--narrow);letter-spacing:.09em;text-transform:up
 .tip{opacity:1;transition:opacity .14s ease,transform .14s cubic-bezier(.23,1,.32,1)}
 @starting-style{.tip:not([hidden]){opacity:0;transform:translateY(-3px)}}
 .sidebar{display:flex;flex-direction:column;min-height:0;background:var(--panel);border-left:1px solid var(--line)}
-.side-top{flex:0 1 auto;min-height:0;overflow-y:auto;scrollbar-width:thin;display:flex;flex-direction:column;gap:10px;padding:14px 14px 12px;border-bottom:1px solid var(--line)}
+.side-head{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px 0}
+.side-head-actions{display:flex;align-items:center;gap:6px}
+.side-toggle{min-height:24px;padding:3px 8px;border:1px solid var(--line);background:none;color:var(--dim);font-size:11px;line-height:1.2;white-space:nowrap}
+.side-toggle:hover{color:var(--accent);border-color:var(--accent);background:var(--accent-dim)}
+.side-top{flex:0 1 auto;min-height:0;overflow-y:auto;scrollbar-width:thin;display:flex;flex-direction:column;gap:8px;padding:8px 14px 12px;border-bottom:1px solid var(--line)}
 .side-top>*{flex:0 0 auto}
 .stats-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .help-btn{width:22px;height:22px;display:grid;place-items:center;padding:0;border:1px solid var(--line2);background:none;color:var(--dim);font:700 12px/1 var(--mono)}
@@ -133,9 +138,9 @@ h1{margin:0;font:700 18px/1 var(--narrow);letter-spacing:.09em;text-transform:up
 .help-box b{color:var(--fg);font-weight:600}
 .feed-error{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--hot);background:var(--panel2);font-size:12px;line-height:1.4;color:var(--fg)}
 .feed-error .retry-btn{margin-left:auto;flex:none}
-.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.stat{padding:8px 9px;border:1px solid var(--line);background:var(--panel2);min-width:0}
-.stat b{display:block;font:700 19px/1.1 var(--mono);font-variant-numeric:tabular-nums;color:var(--fg)}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.stat{padding:7px 8px;border:1px solid var(--line);background:var(--panel2);min-width:0}
+.stat b{display:block;font:700 18px/1.1 var(--mono);font-variant-numeric:tabular-nums;color:var(--fg)}
 .stat span{display:block;margin-top:3px;font-size:11px;letter-spacing:.04em;line-height:1.25;text-transform:uppercase;color:var(--dim);white-space:normal}
 .summary{margin:0;font-size:12px;color:var(--dim);line-height:1.4;min-height:15px}
 .search-block{display:flex;flex-direction:column;gap:7px}
@@ -253,8 +258,17 @@ h1{margin:0;font:700 18px/1 var(--narrow);letter-spacing:.09em;text-transform:up
 .card-sub{display:flex;justify-content:space-between;align-items:flex-end;gap:10px;margin-top:6px}
 .card-allies{min-width:0;font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .card-facts{display:flex;flex-wrap:wrap;gap:2px 12px;margin-top:6px;font-size:12px;color:var(--dim)}
-.card-facts span{white-space:nowrap}
+.card-facts span{min-width:0;overflow-wrap:anywhere}
 .card-facts b{font-family:var(--mono);font-variant-numeric:tabular-nums;font-weight:600;color:var(--fg)}
+.card-detail{display:flex;flex-direction:column;gap:6px;margin-top:9px;padding-top:9px;border-top:1px solid var(--line);font-size:12px;color:var(--dim)}
+.detail-row{display:flex;align-items:baseline;gap:7px;min-width:0}
+.detail-label{flex:none;font:600 10px/1.35 var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--dim)}
+.detail-value{min-width:0;color:var(--fg);overflow-wrap:anywhere}
+.detail-value b{font-family:var(--mono);font-variant-numeric:tabular-nums;color:var(--fg)}
+.detail-value a{color:var(--accent);text-decoration:none;border-bottom:1px dotted currentColor}
+.detail-value a:hover{border-bottom-style:solid}
+.route-chain{display:flex;flex-wrap:wrap;align-items:center;gap:4px 5px}
+.route-arrow{color:var(--dim)}
 .spark{display:flex;align-items:flex-end;gap:1px;height:13px;flex:none}
 .feed-cards{display:flex;flex-direction:column;gap:8px}
 .spark i{display:block;width:2px;min-height:1px;background:var(--hot);opacity:.7}
@@ -275,7 +289,8 @@ h1{margin:0;font:700 18px/1 var(--narrow);letter-spacing:.09em;text-transform:up
   .list{flex:none;min-height:0;overflow:visible}
   .map-stage{border-bottom:1px solid var(--line);scroll-margin-top:54px}
   .sidebar{border-left:0}
-  .side-top{gap:8px;padding:10px 12px}
+  .side-top{gap:8px;padding:8px 12px 10px}
+  .side-head{padding:8px 12px 0}
   .stat{padding:6px 8px}
   .stat b{font-size:16px}
   .legend{padding:5px 7px;gap:2px;font-size:11px;left:8px;bottom:8px}
@@ -320,7 +335,7 @@ h1{margin:0;font:700 18px/1 var(--narrow);letter-spacing:.09em;text-transform:up
   .adv-field input[type=range]{height:44px}
   .sug-item{min-height:44px}
   .ghost-btn{min-height:44px}
-  .help-btn,.retry-btn,.origin-chip .chip-x{min-width:44px;min-height:44px}
+  .help-btn,.retry-btn,.origin-chip .chip-x,.side-toggle{min-width:44px;min-height:44px}
   .auth-btn,.pilot-btn,.logout{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px}
 }
 @media(max-width:400px){
@@ -403,11 +418,14 @@ html.theme-fade,html.theme-fade *{transition:background-color .28s ease,color .2
       <div class="tip" id="tip" role="status" aria-live="polite" hidden></div>
     </section>
     <aside class="sidebar">
-      <div class="side-top">
-        <div class="stats-head">
-          <span class="field-label">Сводка</span>
+      <div class="side-head">
+        <span class="field-label">Сводка и фильтры</span>
+        <div class="side-head-actions">
           <button type="button" class="help-btn" id="helpBtn" aria-expanded="false" aria-controls="helpBox" title="Как считаются бои и ганги" aria-label="Как считаются бои и ганги">?</button>
+          <button type="button" class="side-toggle" id="sideToggle" aria-expanded="true" aria-controls="sideTop" title="Свернуть сводку и фильтры">Свернуть</button>
         </div>
+      </div>
+      <div class="side-top" id="sideTop">
         <div class="stats">
           <div class="stat"><b id="statFights">—</b><span id="statFightsLabel">крупных боёв</span></div>
           <div class="stat"><b id="statGangs">—</b><span id="statGangsLabel">гангов рядом</span></div>
@@ -537,6 +555,45 @@ function secClass(s){if(s==null||Number.isNaN(s))return 'null';return s>=.45?'hi
 function isk(v){v=+v||0;if(v===0)return '0';if(v>=1e12)return (v/1e12).toFixed(2)+' трлн';if(v>=1e9)return (v/1e9).toFixed(1)+' млрд';if(v>=1e6)return Math.round(v/1e6)+' млн';return Math.round(v/1e3)+' тыс.'}
 function allies(list){return (list||[]).map(a=>esc(typeof a==='string'?a:(a&&a.name)||'…')).join(', ')}
 function rawAllies(list){return (list||[]).map(a=>typeof a==='string'?a:(a&&a.name)||'…').join(', ')}
+function allianceLinks(list){
+  return (list||[]).map(a=>{
+    const name=esc(typeof a==='string'?a:(a&&a.name)||'…');
+    const id=+((a&&a.id)||0);
+    return Number.isFinite(id)&&id>0?`<a href="https://zkillboard.com/alliance/${id}/" target="_blank" rel="noopener noreferrer" title="Открыть альянс ${name} на zKillboard">${name}</a>`:name;
+  }).join(', ');
+}
+function topShipText(list,max){
+  const arr=(list||[]).map(t=>({name:String((t&&t.name)||'?'),n:+((t&&t.n)||0)})).filter(t=>Number.isFinite(t.n)&&t.n>0).sort((a,b)=>b.n-a.n);
+  return arr.slice(0,max||2).map(t=>`${t.name} ×${t.n}`).join(', ');
+}
+function lastBarsSum(bars,count,offset){
+  bars=bars||[];
+  const end=Math.max(0,bars.length-(offset||0)),start=Math.max(0,end-(count||0));
+  let n=0;
+  for(let i=start;i<end;i++) n+=+bars[i]||0;
+  return n;
+}
+function durText(m){
+  m=Math.max(0,Math.round(+m||0));
+  if(m<1) return 'меньше минуты';
+  if(m<60) return `${m} ${plural(m,'минута','минуты','минут')}`;
+  const h=Math.floor(m/60),mm=m%60;
+  return `${h} ч${mm?' '+mm+' мин':''}`;
+}
+function routeText(trail){
+  const ids=(trail||[]).map(x=>+x).filter(id=>Number.isFinite(id)&&id>0);
+  if(ids.length<2) return '';
+  const names=ids.map(id=>info(id).name||String(id));
+  return names.length<=5?names.join(' → '):names.slice(0,5).join(' → ')+' → …';
+}
+function routeChain(trail){
+  const ids=(trail||[]).map(x=>+x).filter(id=>Number.isFinite(id)&&id>0);
+  if(ids.length<2) return '';
+  return ids.map(id=>{
+    const name=esc(info(id).name||String(id));
+    return `<a href="${zkUrl(id)}" target="_blank" rel="noopener noreferrer" title="Открыть ${name} на zKillboard">${name}</a>`;
+  }).join('<span class="route-arrow" aria-hidden="true">→</span>');
+}
 function filterActive(){return !!(origin&&radius>0&&dist)}
 function inRadius(id){if(!filterActive())return true;const d=dist.get(+id);return d!=null&&d<=radius}
 function ok(id){
@@ -824,28 +881,42 @@ function shipHtml(list){
   if(!list||!list.length) return '<span class="ship-empty">нет данных</span>';
   return list.map(t=>`<span class="ship-row"><img class="ship-ico" src="https://images.evetech.net/types/${+t.id}/icon?size=32" width="22" height="22" loading="lazy" alt="" referrerpolicy="no-referrer"><span class="ship-name" title="${esc(t.name)}">${esc(t.name)}</span><span class="ship-n">×${+t.n}</span></span>`).join('');
 }
-function cardMore(o){
+function cardMore(o,cardKind){
   const sh=o.ships||{lost:[],used:[]};
   const url=zkUrl(+o.system_id||0);
   const lost=sh.lost||[],used=sh.used||[];
   const lostSum=lost.reduce((a,t)=>a+(+t.n||0),0),usedSum=used.reduce((a,t)=>a+(+t.n||0),0);
-  const isGang=o.kind==='g';
+  const isGang=cardKind==='g';
   const amount=isGang?[['Киллы',o.kills||0],['Пилоты',o.pilots||0],['Ущерб',isk(o.isk)]]:[['Потери',o.kills||lostSum],['Атака',usedSum],['Ущерб',isk(o.isk)]];
+  const rows=[],row=(label,value)=>`<div class="detail-row"><span class="detail-label">${label}</span><span class="detail-value">${value}</span></div>`;
+  if(isGang){
+    const route=routeChain(o.trail);
+    if(route) rows.push(row('Маршрут',`<span class="route-chain">${route}</span>`));
+  }else{
+    const bars=o.bars||[],recent5=lastBarsSum(bars,5),prev5=lastBarsSum(bars,5,5);
+    rows.push(row('Активность',`<b>${recent5}</b> ${plural(recent5,'потеря','потери','потерь')} за 5 мин · <b>${recent5+prev5}</b> за 10 мин · идёт ${durText(o.minutes)}`));
+  }
+  const alliances=o.alliances||[];
+  if(alliances.length) rows.push(row('Альянсы',allianceLinks(alliances)));
   return `<div class="card-more"><div class="card-more-in"><div class="card-stats">${amount.map(([l,v])=>`<div><span>${l}</span><b>${esc(v)}</b></div>`).join('')}</div><div class="ships">
       <div class="ship-side lost"><div class="ship-title">Потери${lostSum?' · '+lostSum:''}</div><div class="ship-grid">${shipHtml(lost)}</div></div>
       <div class="ship-side used"><div class="ship-title">Атака${usedSum?' · '+usedSum:''}</div><div class="ship-grid">${shipHtml(used)}</div></div>
-    </div><div class="card-links"><a class="zk-link" href="${url}" target="_blank" rel="noopener noreferrer">Открыть на zKillboard ↗</a><span class="card-hint">клик по названию — zKillboard</span></div></div></div>`;
+    </div>${rows.length?`<div class="card-detail">${rows.join('')}</div>`:''}<div class="card-links"><a class="zk-link" href="${url}" target="_blank" rel="noopener noreferrer">Открыть на zKillboard ↗</a><span class="card-hint">клик по названию — zKillboard</span></div></div></div>`;
 }
 function cardFight(f){
   const sid=+f.system_id||0,s=info(sid),bars=f.bars||[],mx=Math.max(1,...bars);
   const spark=bars.map(v=>`<i style="height:${Math.max(8,Math.round(v/mx*100))}%"></i>`).join('');
   const tr=f.trend>2?['up','разгорается']:f.trend<-2?['down','затухает']:['','идёт ровно'];
   const key='f'+sid,sel=selected===sid,open=expandedKey===key;
+  const recent5=lastBarsSum(bars,5),top=topShipText((f.ships||{}).lost,2);
+  const facts=[`идёт ${durText(f.minutes)}`,`за 5 мин: <b>${recent5}</b> ${plural(recent5,'потеря','потери','потерь')}`];
+  if(top) facts.push(`топ потерь: ${esc(top)}`);
   return `<div class="card${sel?' is-selected':''}${open?' is-open':''}" role="button" tabindex="0" aria-expanded="${open}" aria-pressed="${sel}" data-id="${sid}" data-key="${key}">
     <span class="card-head"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><a class="card-name card-zk" href="${zkUrl(sid)}" target="_blank" rel="noopener noreferrer" title="Открыть ${esc(s.name)} на zKillboard">${esc(s.name)}</a><span class="card-region">${esc(s.region||'')}</span><span class="card-caret" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span></span>
     <span class="card-meta"><span><b>${f.pilots}</b> ${plural(f.pilots,'пилот','пилота','пилотов')}</span><span><b>${f.kills}</b> ${plural(f.kills,'потеря','потери','потерь')}</span><span><b>${isk(f.isk)}</b> ISK</span><span class="trend ${tr[0]}">${tr[1]}</span></span>
     <span class="card-sub"><span class="card-allies">${allies(f.alliances)||'&nbsp;'}</span><span class="spark" aria-hidden="true">${spark}</span></span>
-    ${cardMore(f)}
+    <span class="card-facts">${facts.map(x=>`<span>${x}</span>`).join('')}</span>
+    ${cardMore(f,'f')}
   </div>`;
 }
 function cardGang(q){
@@ -853,11 +924,16 @@ function cardGang(q){
   const ago=q.ago<=0?'только что':q.ago+' мин назад';
   const trail=q.trail&&q.trail.length>1?`${q.trail.length} ${plural(q.trail.length,'система','системы','систем')}`:'';
   const key='g'+sid,sel=selected===sid,open=expandedKey===key;
+  const facts=[],route=routeText(q.trail),top=topShipText((q.ships||{}).lost,2);
+  if(route) facts.push(`маршрут: ${esc(route)}`);
+  if(top) facts.push(`топ потерь: ${esc(top)}`);
+  if(!facts.length) facts.push(`${trail||'в одной системе'} · ${ago}`);
   return `<div class="card gang${sel?' is-selected':''}${open?' is-open':''}" role="button" tabindex="0" aria-expanded="${open}" aria-pressed="${sel}" data-id="${sid}" data-key="${key}">
     <span class="card-head"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><a class="card-name card-zk" href="${zkUrl(sid)}" target="_blank" rel="noopener noreferrer" title="Открыть ${esc(s.name)} на zKillboard">${esc(s.name)}</a><span class="card-region">${esc(s.region||'')}</span><span class="card-caret" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span></span>
     <span class="card-meta"><span><b>${q.pilots}</b> ${plural(q.pilots,'пилот','пилота','пилотов')}</span><span><b>${q.kills}</b> ${plural(q.kills,'килл','килла','киллов')}</span><span><b>${isk(q.isk)}</b> ISK</span><span class="trend">${ago}</span></span>
     <span class="card-sub"><span class="card-allies">${allies(q.alliances)||'&nbsp;'}</span><span class="trail-count">${trail}</span></span>
-    ${cardMore(q)}
+    <span class="card-facts">${facts.map(x=>`<span>${x}</span>`).join('')}</span>
+    ${cardMore(q,'g')}
   </div>`;
 }
 function panel(){
@@ -1126,13 +1202,26 @@ function applyUrlState(){
 }
 function renderHelp(){
   const r=st.rule||[10,20],gr=st.gang_rule||[3,40],win=st.window||15,gwin=st.gang_window||30;
-  $('helpBox').innerHTML=`<b>Крупный бой</b> — от ${r[0]} потерь и ${r[1]} пилотов за ${win} мин.<br><b>Ганг</b> — ${gr[0]}–${gr[1]} пилотов с общими киллами за ${gwin} мин.<br>Кольцо — активный бой, его размер растёт с числом потерь; пятно — потери за выбранный период; линия — путь ганга.<br>Секьюрити: ≥0,45 — высокий, 0–0,45 — низкий, ≤0 — нулевой.<br>«Рядом» — в выбранном радиусе; без точки отсчёта — вся карта.<br>Фильтры: тип, безопасность (можно несколько), радиус, порог пилотов/потерь/ISK, период потерь (от 15 минут до 6 часов), регион и альянс. Они действуют на карту и сводку, а лента боёв всегда показывает все события.<br>Клик по карточке раскрывает типы кораблей потерей и атаки с иконками; клик по названию системы или ссылка открывают её на zKillboard.`;
+  $('helpBox').innerHTML=`<b>Крупный бой</b> — от ${r[0]} потерь и ${r[1]} пилотов за ${win} мин.<br><b>Ганг</b> — ${gr[0]}–${gr[1]} пилотов с общими киллами за ${gwin} мин.<br>Кольцо — активный бой, его размер растёт с числом потерь; пятно — потери за выбранный период; линия — путь ганга.<br>Секьюрити: ≥0,45 — высокий, 0–0,45 — низкий, ≤0 — нулевой.<br>«Рядом» — в выбранном радиусе; без точки отсчёта — вся карта.<br>Фильтры: тип, безопасность (можно несколько), радиус, порог пилотов/потерь/ISK, период потерь (от 15 минут до 6 часов), регион и альянс. Они действуют на карту и сводку, а лента боёв всегда показывает все события.<br>Клик по кольцу боя или линии ганга на карте открывает карточку на карте и в ленте; клик по карточке раскрывает подробности, а клик по названию системы или ссылка открывают её на zKillboard. Сводку и фильтры можно свернуть кнопкой «Свернуть».`;
 }
 function setHelp(open){
   const box=$('helpBox'),btn=$('helpBtn');
-  if(open) renderHelp();
+  if(open){setSideCollapsed(false);renderHelp()}
   box.hidden=!open;btn.setAttribute('aria-expanded',String(open));
 }
+const sideTop=$('sideTop'),sideToggle=$('sideToggle');
+let sideCollapsed=false;
+try{sideCollapsed=localStorage.getItem('zames-side-collapsed')==='1'}catch(e){}
+function setSideCollapsed(collapsed,persist){
+  sideCollapsed=!!collapsed;
+  sideTop.hidden=sideCollapsed;
+  sideToggle.setAttribute('aria-expanded',String(!sideCollapsed));
+  sideToggle.textContent=sideCollapsed?'Развернуть':'Свернуть';
+  sideToggle.title=sideCollapsed?'Развернуть сводку и фильтры':'Свернуть сводку и фильтры';
+  if(persist!==false){try{localStorage.setItem('zames-side-collapsed',sideCollapsed?'1':'0')}catch(e){}}
+  if(!sideCollapsed) requestDraw();
+}
+sideToggle.addEventListener('click',()=>setSideCollapsed(!sideCollapsed));
 search.addEventListener('input',()=>{sugIdx=0;renderSuggest()});
 search.addEventListener('keydown',e=>{
   if(e.key==='ArrowDown'||e.key==='ArrowUp'){
@@ -1274,17 +1363,36 @@ function mapCardFor(id){
   if(kind==='fight') return fights.find(f=>+f.system_id===id)||null;
   return fights.find(f=>+f.system_id===id)||gangs.find(q=>+q.system_id===id)||null;
 }
+function cardForSelection(id){
+  id=+id||0;
+  const ev=mapCardFor(id);
+  if(ev){
+    const key=(Array.isArray(ev.trail)?'g':'f')+id;
+    const c=document.querySelector(`#list .card[data-key="${key}"]`);
+    if(c) return c;
+  }
+  return document.querySelector(`#list .card[data-id="${id}"]`);
+}
 function selectCard(id,more){
   id=+id||0;
   selected=id;
+  const card=cardForSelection(id);
   document.querySelectorAll('#list .card').forEach(c=>{
-    const on=+c.dataset.id===id;
+    const on=c===card;
     c.classList.toggle('is-selected',on);
     c.setAttribute('aria-pressed',String(on));
   });
-  const card=document.querySelector(`#list .card[data-id="${id}"]`);
-  if(card&&more===false){card.classList.remove('is-open');card.setAttribute('aria-expanded','false');expandedKey=null}
-  if(card&&more!==false){card.classList.add('is-open');card.setAttribute('aria-expanded','true');expandedKey=card.dataset.key;card.scrollIntoView({block:'nearest'})}
+  if(card&&more===false){
+    card.classList.remove('is-open');card.setAttribute('aria-expanded','false');
+    if(expandedKey===card.dataset.key) expandedKey=null;
+  }
+  if(card&&more!==false){
+    document.querySelectorAll('#list .card.is-open').forEach(c=>{
+      if(c!==card){c.classList.remove('is-open');c.setAttribute('aria-expanded','false')}
+    });
+    card.classList.add('is-open');card.setAttribute('aria-expanded','true');expandedKey=card.dataset.key;
+    if(card.scrollIntoView) card.scrollIntoView({block:'nearest'});
+  }
   syncUrl();
 }
 document.addEventListener('error',e=>{
@@ -1335,6 +1443,9 @@ function showTip(x,y){
     const f=(st.active||[]).find(f=>+f.system_id===hover);
     if(f){
       lines.push(`Бой: ${f.pilots} ${plural(f.pilots,'пилот','пилота','пилотов')} · ${f.kills} ${plural(f.kills,'потеря','потери','потерь')} · ${isk(f.isk)} ISK`);
+      const recent5=lastBarsSum(f.bars,5);
+      lines.push(`Идёт ${durText(f.minutes)} · за 5 мин: ${recent5} ${plural(recent5,'потеря','потери','потерь')}`);
+      const top=topShipText((f.ships||{}).lost,2);if(top) lines.push(`Топ потерь: ${top}`);
       const a=rawAllies(f.alliances);if(a) lines.push(`Альянсы: ${a}`);
     }
   }
@@ -1342,6 +1453,8 @@ function showTip(x,y){
     const q=(st.gangs||[]).find(q=>+q.system_id===hover);
     if(q){
       lines.push(`Ганг: ${q.pilots} ${plural(q.pilots,'пилот','пилота','пилотов')} · ${q.kills} ${plural(q.kills,'килл','килла','киллов')} · ${isk(q.isk)} ISK`);
+      const route=routeText(q.trail);if(route) lines.push(`Маршрут: ${route}`);
+      const top=topShipText((q.ships||{}).lost,2);if(top) lines.push(`Топ потерь: ${top}`);
       const a=rawAllies(q.alliances);if(a) lines.push(`Альянсы: ${a}`);
     }
   }
@@ -1362,15 +1475,48 @@ function nearestAt(x,y,maxPx){
   }
   return best;
 }
+function pointSegDist(px,py,x1,y1,x2,y2){
+  const dx=x2-x1,dy=y2-y1,l2=dx*dx+dy*dy;
+  let t=l2?((px-x1)*dx+(py-y1)*dy)/l2:0;
+  t=clamp(t,0,1);
+  return Math.hypot(px-(x1+t*dx),py-(y1+t*dy));
+}
+function eventHitAt(x,y){
+  if(!sys.size) return null;
+  const k=view.k,x0=view.x,y0=view.y;
+  let best=null,bestScore=Infinity;
+  const consider=(id,score)=>{if(score<bestScore){bestScore=score;best=+id}};
+  if(kind!=='gang'){
+    for(const f of st.active||[]){
+      if(!eventOk(f)) continue;
+      const s=sys.get(+f.system_id);if(!s) continue;
+      const sx=s.x*k+x0,sy=s.y*k+y0,d=Math.hypot(x-sx,y-sy),rr=13+Math.sqrt(Math.max(0,+f.kills||0))*2.2;
+      if(d<=rr+6) consider(f.system_id,d);
+    }
+  }
+  if(kind!=='fight'){
+    for(const q of st.gangs||[]){
+      if(!eventOk(q)) continue;
+      const pts=[];
+      for(const id of q.trail||[]){const s=sys.get(+id);if(s)pts.push([s.x*k+x0,s.y*k+y0])}
+      let d0=Infinity;
+      if(pts.length===1) d0=Math.hypot(x-pts[0][0],y-pts[0][1]);
+      for(let i=1;i<pts.length;i++) d0=Math.min(d0,pointSegDist(x,y,pts[i-1][0],pts[i-1][1],pts[i][0],pts[i][1]));
+      if(d0<=7) consider(q.system_id,d0+12);
+    }
+  }
+  return best;
+}
 function hoverAt(x,y){
-  const best=nearestAt(x,y,9);
+  const ev=eventHitAt(x,y),best=ev!=null?ev:nearestAt(x,y,9);
+  cv.classList.toggle('over-event',ev!=null);
   if(best!==hover){hover=best;requestDraw()}
   showTip(x,y);
 }
 cv.addEventListener('pointerdown',e=>{
   if(e.pointerType==='mouse'&&e.button!==0) return;
   const [x,y]=local(e);pts.set(e.pointerId,{x,y});downAt={x,y};dragMoved=false;anim=null;
-  hover=null;tip.hidden=true;cv.classList.add('dragging');
+  hover=null;tip.hidden=true;cv.classList.remove('over-event');cv.classList.add('dragging');
   try{cv.setPointerCapture(e.pointerId)}catch(err){}
   requestDraw();
 });
@@ -1401,15 +1547,16 @@ function endPtr(e){
   if(!pts.size){cv.classList.remove('dragging');downAt=null}
   if(wasSingle&&!dragMoved&&e.type==='pointerup'){
     const [x,y]=local(e),maxPx=e.pointerType==='mouse'?12:24;
-    const best=nearestAt(x,y,maxPx);
+    const ev=eventHitAt(x,y),best=ev!=null?ev:nearestAt(x,y,maxPx);
     if(best!=null){
       hover=best;selectCard(best);panel();requestDraw();showTip(x,y);
-    }else{hover=null;tip.hidden=true;requestDraw()}
+      cv.classList.toggle('over-event',ev!=null);
+    }else{hover=null;tip.hidden=true;cv.classList.remove('over-event');requestDraw()}
   }
 }
 cv.addEventListener('pointerup',endPtr);
 cv.addEventListener('pointercancel',endPtr);
-cv.addEventListener('pointerleave',e=>{if(e.pointerType!=='mouse') return;hover=null;tip.hidden=true;requestDraw()});
+cv.addEventListener('pointerleave',e=>{if(e.pointerType!=='mouse') return;hover=null;tip.hidden=true;cv.classList.remove('over-event');requestDraw()});
 cv.addEventListener('keydown',e=>{
   const w=cv.clientWidth,h=cv.clientHeight;
   if(e.key==='ArrowLeft'||e.key==='ArrowRight'||e.key==='ArrowUp'||e.key==='ArrowDown'){
@@ -1428,9 +1575,10 @@ cv.addEventListener('keydown',e=>{
     e.preventDefault();anim=null;animateView(fitTarget());
   }else if(e.key==='Enter'||e.key===' '){
     e.preventDefault();
-    const id=nearestAt(w/2,h/2,48);
+    const ev=eventHitAt(w/2,h/2),id=ev!=null?ev:nearestAt(w/2,h/2,48);
     if(id!=null){
       hover=id;selectCard(id);panel();requestDraw();flyTo(id);showTip(w/2,h/2);
+      cv.classList.toggle('over-event',ev!=null);
     }
   }else if(e.key==='Escape'){
     if(hover!=null||!tip.hidden){
@@ -1498,6 +1646,7 @@ if(logo){logo.addEventListener('error',logoFail);if(logo.complete&&logo.naturalW
 
 let initialTheme='dark';
 try{initialTheme=localStorage.getItem('zames-theme')||'dark'}catch(e){}
+setSideCollapsed(sideCollapsed,false);
 applyTheme(initialTheme);
 loadMap();
 load();
