@@ -664,6 +664,7 @@ usage() {
 EOF
 }
 
+# --- Конец функций; ниже запуск скрипта ---
 case "${1:-}" in
     -h|--help|help) usage; exit 0 ;;
 esac
