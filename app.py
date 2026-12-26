@@ -365,7 +365,7 @@ def jwt_claims(token):
 
 def sso_token(data):
     _, token_url = sso_endpoints()
-    basic = base64.urlsafe_b64encode(f"{EVE_CLIENT_ID}:{EVE_CLIENT_SECRET}".encode()).decode()
+    basic = base64.b64encode(f"{EVE_CLIENT_ID}:{EVE_CLIENT_SECRET}".encode()).decode()
     req = urllib.request.Request(token_url, urlencode(data).encode(),
                                  {"Authorization": "Basic " + basic,
                                   "Content-Type": "application/x-www-form-urlencoded",

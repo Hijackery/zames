@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Zames: non-interactive installer.
-# All values come from command line options or environment variables.
+# Zames installer: non-interactive options, plus an optional terminal wizard.
+# Values can come from command line options or environment variables.
+# The wizard runs automatically in a terminal if required values are missing.
 # See --help for all options and variables.
 
 SOURCE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -29,10 +30,13 @@ warn() {
 
 usage() {
     cat <<'USAGE'
-Установка Zames без вопросов в терминале.
-Все значения передаются параметрами или переменными окружения.
+Установка Zames: параметры или понятный мастер в терминале.
+Все значения можно передать параметрами или переменными окружения.
 Если обязательного значения нет или оно неверное, установка
 завершается с ошибкой и пишет, что именно указать.
+
+В интерактивном терминале без обязательных параметров запускается мастер.
+Его можно запросить явно через --wizard; --no-wizard запрещает вопросы.
 
 Обязательные параметры (или переменные окружения):
   --domain <домен>            Домен сайта. Переменная: ZAMES_DOMAIN
@@ -52,6 +56,8 @@ usage() {
   --tls-key <путь>            privkey.pem для nginx. Переменная: ZAMES_TLS_KEY
   --install-dir <путь>        Каталог установки (по умолчанию /opt/zames). Переменная: ZAMES_INSTALL_DIR
   --remote-url <url>          Git remote для обновлений. Переменная: ZAMES_REMOTE_URL
+  --wizard                    Провести через мастер в интерактивном терминале.
+  --no-wizard                 Не запускать мастер, только параметры/переменные.
   --dry-run                   Только проверить значения и напечатать настройки.
   -h, --help                  Эта справка.
 
@@ -68,11 +74,44 @@ usage() {
 USAGE
 }
 
-# Никаких вопросов в терминале: если скрипт пришёл через curl | bash
-# и stdin занят трубой, читать с клавиатуры не нужно и нельзя.
-if [ ! -t 0 ]; then
-    exec </dev/null
-fi
+tty_available() {
+    [ -t 0 ] && [ -t 1 ]
+}
+
+ask_default() {
+    local prompt="$1" default="$2" __var="$3" input
+    if [ -n "$default" ]; then
+        printf '%s [%s]: ' "$prompt" "$default"
+    else
+        printf '%s: ' "$prompt"
+    fi
+    IFS= read -r input || die "ввод прерван (Ctrl+D)"
+    [ -n "$input" ] || input="$default"
+    printf -v "$__var" '%s' "$input"
+}
+
+ask_yes_no() {
+    local prompt="$1" default="$2" input
+    printf '%s [%s]: ' "$prompt" "$default"
+    IFS= read -r input || die "ввод прерван (Ctrl+D)"
+    [ -n "$input" ] || input="$default"
+    case "$input" in
+        y|Y|yes|YES|д|Д|да|ДА) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+ask_int() {
+    local label="$1" default="$2" minimum="$3" maximum="$4" __var="$5" reply
+    while true; do
+        ask_default "$label (${minimum}..${maximum})" "$default" reply
+        if [[ "$reply" =~ ^(0|[1-9][0-9]{0,8})$ ]] && [ "$reply" -ge "$minimum" ] && [ "$reply" -le "$maximum" ]; then
+            printf -v "$__var" '%s' "$reply"
+            return 0
+        fi
+        echo "  Нужно целое число от $minimum до $maximum." >&2
+    done
+}
 
 read_file_value() {
     local file="$1" key="$2"
@@ -104,6 +143,12 @@ validate_domain() {
 
 validate_service() {
     [[ "$1" =~ ^[A-Za-z0-9_.@-]+$ ]]
+}
+
+assert_single_line() {
+    case "${2:-}" in
+        *$'\n'*|*$'\r'*) die "$1 не должен содержать перевод строки" ;;
+    esac
 }
 
 port_in_use() {
@@ -156,6 +201,7 @@ detect_default_server() {
 
 # --- Параметры командной строки ---
 DRY_RUN=0
+WIZARD_FLAG=0
 OPT_DOMAIN=""
 OPT_CONTACT=""
 OPT_WEB_SERVER=""
@@ -213,6 +259,8 @@ while [ "$#" -gt 0 ]; do
         --eve-client-secret) need_value "$@"; OPT_SSO_SECRET="$2"; shift 2 ;;
         --eve-redirect-uri) need_value "$@"; OPT_SSO_REDIRECT="$2"; shift 2 ;;
         --public-url) need_value "$@"; OPT_SSO_PUBLIC="$2"; shift 2 ;;
+        --wizard) WIZARD_FLAG=1; shift ;;
+        --no-wizard) WIZARD_FLAG=-1; shift ;;
         --dry-run) DRY_RUN=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) die "неизвестный параметр: $1 (см. --help)" ;;
@@ -250,7 +298,6 @@ GANG_MIN="${OPT_GANG_MIN:-${GANG_MIN:-$(int_default "$(read_file_value "$ENV_FIL
 GANG_MAX="${OPT_GANG_MAX:-${GANG_MAX:-$(int_default "$(read_file_value "$ENV_FILE" GANG_MAX)" 40 1)}}"
 FIGHT_WINDOW="${OPT_FIGHT_WINDOW:-${FIGHT_WINDOW:-$(int_default "$(read_file_value "$ENV_FILE" FIGHT_WINDOW)" 900 60)}}"
 KEEP="${OPT_KEEP:-${KEEP:-$(int_default "$(read_file_value "$ENV_FILE" KEEP)" 21600 60)}}"
-[ "$KEEP" -lt 21600 ] && KEEP=21600
 BACKFILL="${OPT_BACKFILL:-${BACKFILL:-$(int_default "$(read_file_value "$ENV_FILE" BACKFILL)" 600 0)}}"
 MAX_SESSIONS="${OPT_MAX_SESSIONS:-${MAX_SESSIONS:-$(int_default "$(read_file_value "$ENV_FILE" MAX_SESSIONS)" 500 1)}}"
 EXCLUDE_ALLIANCES="${OPT_EXCLUDE:-${EXCLUDE_ALLIANCES:-$(clean_value "$(read_file_value "$ENV_FILE" EXCLUDE_ALLIANCES)")}}"
@@ -259,6 +306,131 @@ EVE_CLIENT_ID="${OPT_SSO_ID:-${EVE_CLIENT_ID:-$(clean_value "$(read_file_value "
 EVE_CLIENT_SECRET="${OPT_SSO_SECRET:-${EVE_CLIENT_SECRET:-$(clean_value "$(read_file_value "$ENV_FILE" EVE_CLIENT_SECRET)")}}"
 EVE_REDIRECT_URI="${OPT_SSO_REDIRECT:-${EVE_REDIRECT_URI:-$(clean_value "$(read_file_value "$ENV_FILE" EVE_REDIRECT_URI)")}}"
 PUBLIC_URL="${OPT_SSO_PUBLIC:-${PUBLIC_URL:-$(clean_value "$(read_file_value "$ENV_FILE" PUBLIC_URL)")}}"
+
+run_wizard() {
+    local detected def_server def_service def_port def_window def_keep answer
+    echo
+    echo "=== Zames: мастер установки ==="
+    echo "Enter оставляет значение в квадратных скобках. Ctrl+C — отмена."
+    echo
+
+    while true; do
+        ask_default "Домен сайта (например, zames.example.com)" "$DOMAIN" answer
+        if validate_domain "$answer"; then DOMAIN="$answer"; break; fi
+        echo "  Некорректный домен: укажите имя без https://, пробелов и лишних точек." >&2
+    done
+
+    local def_contact="$CONTACT"
+    case "$def_contact" in ""|CHANGE_ME|you@example.com) def_contact="" ;; esac
+    while true; do
+        ask_default "Контакт для zKillboard R2Z2 (email или ник)" "$def_contact" answer
+        case "$answer" in ""|CHANGE_ME|you@example.com)
+            echo "  Контакт обязателен: он нужен для доступа к ленте zKillboard." >&2
+            ;;
+        *) CONTACT="$answer"; break ;;
+        esac
+    done
+
+    detected="$(detect_default_server || true)"
+    case "$WEB_SERVER" in
+        caddy|nginx) def_server="$WEB_SERVER" ;;
+        *) def_server="${detected:-caddy}" ;;
+    esac
+    if [ -n "$detected" ]; then
+        echo "  Обнаружен активный веб-сервер: $detected."
+    fi
+    while true; do
+        ask_default "Веб-сервер (caddy или nginx)" "$def_server" answer
+        case "$answer" in
+            caddy|nginx) WEB_SERVER="$answer"; break ;;
+            *) echo "  Введите caddy или nginx." >&2 ;;
+        esac
+    done
+
+    def_service="$WEB_SERVICE"
+    if [ -z "$def_service" ] || { [ -n "$OLD_SERVER" ] && [ "$WEB_SERVER" != "$OLD_SERVER" ] && { [ "$def_service" = "$OLD_SERVER" ] || [ "$def_service" = "$OLD_SERVER.service" ]; }; }; then
+        def_service="$WEB_SERVER"
+    fi
+    while true; do
+        ask_default "Systemd-служба веб-сервера" "$def_service" answer
+        if validate_service "$answer"; then WEB_SERVICE="$answer"; break; fi
+        echo "  Допустимы буквы, цифры, точки, _, @ и -." >&2
+    done
+
+    def_port="$PORT"
+    if ! [[ "$def_port" =~ ^[0-9]+$ ]] || [ "$def_port" -lt 1024 ] || [ "$def_port" -gt 65535 ]; then
+        def_port="$(find_free_port)"
+    elif command -v ss >/dev/null 2>&1 && ! port_usable "$def_port"; then
+        def_port="$(find_free_port)"
+    fi
+    PORT="$def_port"
+
+    echo
+    if ask_yes_no "Изменить порт и пороги боя? (обычно не нужно)" "n"; then
+        while true; do
+            ask_default "Локальный порт приложения" "$def_port" answer
+            if [[ ! "$answer" =~ ^[0-9]+$ ]] || [ "$answer" -lt 1024 ] || [ "$answer" -gt 65535 ]; then
+                echo "  Порт должен быть целым числом 1024..65535." >&2
+                continue
+            fi
+            if command -v ss >/dev/null 2>&1 && ! port_usable "$answer"; then
+                echo "  Порт $answer уже занят другим процессом; выберите свободный." >&2
+                continue
+            fi
+            PORT="$answer"
+            break
+        done
+        ask_int "Минимум потерь для боя" "$MIN_KILLS" 1 100000 MIN_KILLS
+        ask_int "Минимум пилотов для боя" "$MIN_PILOTS" 1 100000 MIN_PILOTS
+        ask_int "Минимум пилотов для ганга" "$GANG_MIN" 1 10000 GANG_MIN
+        while true; do
+            ask_int "Максимум пилотов для ганга" "$GANG_MAX" 1 10000 GANG_MAX
+            [ "$GANG_MAX" -ge "$GANG_MIN" ] && break
+            echo "  Максимум должен быть не меньше минимума ($GANG_MIN)." >&2
+        done
+        def_window=15
+        if [[ "$FIGHT_WINDOW" =~ ^[0-9]+$ ]] && [ "$FIGHT_WINDOW" -ge 60 ]; then
+            def_window="$((FIGHT_WINDOW / 60))"
+        fi
+        ask_int "Окно боя, минут" "$def_window" 1 10080 answer
+        FIGHT_WINDOW="$((answer * 60))"
+        def_keep=6
+        if [[ "$KEEP" =~ ^[0-9]+$ ]] && [ "$KEEP" -ge 21600 ]; then
+            def_keep="$((KEEP / 3600))"
+        fi
+        ask_int "Хранить историю потерь, часов" "$def_keep" 6 720 answer
+        KEEP="$((answer * 3600))"
+    fi
+
+    echo
+    echo "Проверьте настройки:"
+    echo "  Домен:         $DOMAIN"
+    echo "  Контакт:       $CONTACT"
+    echo "  Веб-сервер:    $WEB_SERVER (служба $WEB_SERVICE)"
+    echo "  Локальный порт: $PORT"
+    echo "  Пороги:        бой от ${MIN_KILLS} потерь / ${MIN_PILOTS} пилотов; ганг ${GANG_MIN}–${GANG_MAX} пилотов"
+    echo "  Окно боя:      $((FIGHT_WINDOW / 60)) мин; история потерь: $((KEEP / 3600)) ч"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "  Режим:         только проверка (--dry-run)"
+    fi
+    if ! ask_yes_no "Продолжить" "y"; then
+        echo "Установка отменена."
+        exit 0
+    fi
+    echo
+}
+
+wizard_needed=0
+if [ "$WIZARD_FLAG" -eq 1 ]; then
+    wizard_needed=1
+elif [ "$WIZARD_FLAG" -eq 0 ] && tty_available \
+     && { [ -z "$DOMAIN" ] || [ -z "$CONTACT" ] || [ -z "$WEB_SERVER" ] || [ -z "$WEB_SERVICE" ]; }; then
+    wizard_needed=1
+fi
+if [ "$wizard_needed" -eq 1 ]; then
+    [ -t 0 ] || die "мастеру нужен интерактивный терминал; передайте --domain, --contact, --web-server и --web-service (см. --help)"
+    run_wizard
+fi
 
 # --- Проверка обязательных значений ---
 if [ -z "$DOMAIN" ]; then
@@ -273,6 +445,15 @@ fi
 if [ "$CONTACT" = "CHANGE_ME" ] || [ "$CONTACT" = "you@example.com" ]; then
     die "укажите реальный контакт для zKillboard, а не $CONTACT"
 fi
+assert_single_line "CONTACT" "$CONTACT"
+assert_single_line "--comment" "$COMMENT"
+assert_single_line "EXCLUDE_ALLIANCES" "$EXCLUDE_ALLIANCES"
+assert_single_line "EVE_CLIENT_ID" "$EVE_CLIENT_ID"
+assert_single_line "EVE_CLIENT_SECRET" "$EVE_CLIENT_SECRET"
+assert_single_line "EVE_REDIRECT_URI" "$EVE_REDIRECT_URI"
+assert_single_line "PUBLIC_URL" "$PUBLIC_URL"
+[[ "$EXCLUDE_ALLIANCES" =~ ^[0-9]+(,[0-9]+)*$ ]] \
+    || die "EXCLUDE_ALLIANCES должен быть списком числовых ID через запятую: $EXCLUDE_ALLIANCES"
 if [ -z "$WEB_SERVER" ]; then
     DETECTED="$(detect_default_server || true)"
     if [ -n "$DETECTED" ]; then
@@ -313,6 +494,9 @@ fi
 if [[ "$WEB_CONFIG" != /* ]]; then
     die "нужен абсолютный путь к конфигу веб-сервера: $WEB_CONFIG"
 fi
+assert_single_line "ZAMES_WEB_CONFIG" "$WEB_CONFIG"
+assert_single_line "ZAMES_TLS_CERT" "$TLS_CERT"
+assert_single_line "ZAMES_TLS_KEY" "$TLS_KEY"
 if [ "$WEB_SERVER" = "caddy" ] || [ "$WEB_SERVER:$WEB_MODE" = "nginx:inline" ]; then
     [ -f "$WEB_CONFIG" ] || die "конфиг веб-сервера не найден: $WEB_CONFIG"
 else
@@ -340,10 +524,15 @@ check_int() {
     [[ "$value" =~ ^[0-9]+$ ]] || die "$name должен быть целым числом: $value"
     [ "$value" -ge "$minimum" ] || die "$name должен быть >= $minimum: $value"
 }
+if [[ "$KEEP" =~ ^[0-9]+$ ]] && [ "$KEEP" -lt 21600 ]; then
+    warn "KEEP=$KEEP меньше 21600; использую 21600 (6 часов)"
+    KEEP=21600
+fi
 check_int MIN_KILLS "$MIN_KILLS" 1
 check_int MIN_PILOTS "$MIN_PILOTS" 1
 check_int GANG_MIN "$GANG_MIN" 1
-check_int GANG_MAX "$GANG_MAX" "$GANG_MIN"
+check_int GANG_MAX "$GANG_MAX" 1
+[ "$GANG_MAX" -ge "$GANG_MIN" ] || die "GANG_MAX должен быть >= GANG_MIN ($GANG_MIN): $GANG_MAX"
 check_int FIGHT_WINDOW "$FIGHT_WINDOW" 60
 check_int KEEP "$KEEP" 21600
 check_int BACKFILL "$BACKFILL" 0
@@ -465,6 +654,11 @@ if ! id -u "$APP_USER" >/dev/null 2>&1; then
 fi
 
 umask 077
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/zames-install.XXXXXX")" \
+    || die "cannot create temporary directory for config validation"
+trap 'rm -rf "$TMP_DIR"' EXIT
+TMP_ENV="$TMP_DIR/zames.env"
+TMP_CONF="$TMP_DIR/deploy.conf"
 install -d -o root -g root -m 0700 "$ETC_DIR"
 
 HEADER="Generated by install.sh on $(date -u +%Y-%m-%dT%H:%M:%SZ)."
@@ -490,9 +684,7 @@ fi
     echo "EVE_CLIENT_SECRET=$EVE_CLIENT_SECRET"
     echo "EVE_REDIRECT_URI=$EVE_REDIRECT_URI"
     echo "PUBLIC_URL=$PUBLIC_URL"
-} > "$ENV_FILE"
-chown root:root "$ENV_FILE"
-chmod 0600 "$ENV_FILE"
+} > "$TMP_ENV"
 
 {
     echo "# $HEADER"
@@ -506,12 +698,15 @@ chmod 0600 "$ENV_FILE"
     echo "ZAMES_WEB_SERVICE=$WEB_SERVICE"
     echo "ZAMES_TLS_CERT=$TLS_CERT"
     echo "ZAMES_TLS_KEY=$TLS_KEY"
-} > "$CONF_FILE"
-chown root:root "$CONF_FILE"
-chmod 0600 "$CONF_FILE"
+} > "$TMP_CONF"
 
-"$PYTHON" "$APP_DIR/webguard.py" --check \
-    || die "проверка конфигурации не прошла; исправьте $CONF_FILE/$ENV_FILE и запустите install.sh снова"
+"$PYTHON" "$APP_DIR/webguard.py" --check --conf "$TMP_CONF" --env "$TMP_ENV" \
+    || die "проверка конфигурации не прошла; существующие файлы в $ETC_DIR не изменены"
+
+install -o root -g root -m 0600 "$TMP_ENV" "$ENV_FILE" \
+    || die "не удалось записать $ENV_FILE"
+install -o root -g root -m 0600 "$TMP_CONF" "$CONF_FILE" \
+    || die "не удалось записать $CONF_FILE"
 
 # --- Проверка порта ---
 if port_in_use "$PORT" && ! port_is_zames "$PORT"; then
@@ -571,5 +766,6 @@ systemctl enable "$GUARD_TIMER" >/dev/null
 systemctl restart "$GUARD_TIMER"
 echo "[install] OK: $SERVICE is healthy on 127.0.0.1:$PORT; $GUARD_TIMER enabled"
 echo "[install] сайт: https://$DOMAIN (после обновления DNS/сертификата проверьте curl -I https://$DOMAIN/)"
-echo "[install] настройки меняются параметрами install.sh (см. --help); меню управления: sudo zames"
+echo "[install] настройки: sudo zames settings (или пункт 7 в sudo zames); параметры установки: bash $0 --help"
+echo "[install] мастер первичной настройки и домена: sudo zames wizard"
 echo "[install] обновление: sudo zames update (или sudo bash $APP_DIR/deploy.sh)"

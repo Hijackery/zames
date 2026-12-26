@@ -3,11 +3,13 @@ set -Eeuo pipefail
 
 # Zames: установка на VPS одной командой.
 #
+#   curl -fsSL https://raw.githubusercontent.com/Hijackery/zames/main/bootstrap.sh | sudo bash
+#
+# В терминале без параметров запустится мастер установки.
+# Можно передать все параметры сразу:
 #   curl -fsSL https://raw.githubusercontent.com/Hijackery/zames/main/bootstrap.sh | sudo bash -s -- --domain zames.example.com --contact me@example.com --web-server caddy --web-service caddy
 #
-# Скрипт скачивает репозиторий в /opt/zames и запускает установщик install.sh.
-# install.sh не задаёт вопросов: все значения передаются параметрами
-# (после "bash -s -- ...") или переменными окружения.
+# Скрипт скачивает репозиторий в /opt/zames и запускает install.sh.
 
 REPO_OWNER="Hijackery"
 REPO_NAME="zames"
@@ -22,6 +24,12 @@ die() {
 usage() {
     cat <<EOF
 Установка Zames на VPS одной командой.
+
+  curl -fsSL https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/main/bootstrap.sh | sudo bash
+
+В терминале скрипт откроет мастер: домен, контакт, веб-сервер,
+служба и при желании порт/пороги. Если все параметры переданы сразу,
+мастер не задаёт вопросов:
 
   curl -fsSL https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/main/bootstrap.sh | sudo bash -s -- --domain <домен> --contact <email> --web-server <caddy|nginx> --web-service <служба>
 
@@ -72,11 +80,19 @@ for cmd in git curl; do
     command -v "$cmd" >/dev/null 2>&1 || die "не найдена команда: $cmd (установите: sudo apt install $cmd)"
 done
 
+exec_install() {
+    local stdin_src="/dev/null"
+    if [ -t 1 ] && ( : </dev/tty && : >/dev/tty ) 2>/dev/null; then
+        stdin_src="/dev/tty"
+    fi
+    export ZAMES_INSTALL_DIR="$INSTALL_DIR"
+    exec bash "$INSTALL_DIR/install.sh" ${INSTALL_ARGS[@]+"${INSTALL_ARGS[@]}"} < "$stdin_src"
+}
+
 if [ -d "$INSTALL_DIR/.git" ]; then
     echo "[bootstrap] репозиторий уже есть: $INSTALL_DIR"
     chown -R root:root "$INSTALL_DIR"
-    export ZAMES_INSTALL_DIR="$INSTALL_DIR"
-    exec bash "$INSTALL_DIR/install.sh" ${INSTALL_ARGS[@]+"${INSTALL_ARGS[@]}"}
+    exec_install
 fi
 
 if [ -e "$INSTALL_DIR" ]; then
@@ -93,5 +109,4 @@ chown -R root:root "$INSTALL_DIR"
 
 echo "[bootstrap] репозиторий готов, запускаю установщик install.sh"
 echo
-export ZAMES_INSTALL_DIR="$INSTALL_DIR"
-exec bash "$INSTALL_DIR/install.sh" ${INSTALL_ARGS[@]+"${INSTALL_ARGS[@]}"}
+exec_install
