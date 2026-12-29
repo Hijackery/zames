@@ -1,0 +1,1808 @@
+"""Замес: веб-страница о крупных боях в EVE Online. Только stdlib."""
+import base64, gzip, hashlib, html as html_lib, ipaddress, json, math, os, re, secrets, signal, threading, time, urllib.error, urllib.request
+from collections import Counter
+from datetime import datetime, timezone
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlencode, urljoin, urlparse, parse_qs
+
+FEED = "https://r2z2.zkillboard.com/ephemeral"
+ESI = "https://esi.evetech.net"
+CONTACT = os.getenv("CONTACT", "no-contact").strip() or "no-contact"
+UA = "zames/0.2 (" + CONTACT + ")"
+SDE = "https://sde.evetech.net/tranquility/latest/"
+WINDOW = int(os.getenv("FIGHT_WINDOW", 15 * 60))
+KEEP = int(os.getenv("KEEP", 6 * 60 * 60))
+BACKFILL = int(os.getenv("BACKFILL", 600))
+MIN_KILLS = int(os.getenv("MIN_KILLS", 10))
+MIN_PILOTS = int(os.getenv("MIN_PILOTS", 20))
+GANG_MIN = int(os.getenv("GANG_MIN", 3))
+GANG_MAX = int(os.getenv("GANG_MAX", 40))
+HEAT_KEEP = int(os.getenv("HEAT_KEEP", 30 * 60))
+HEAT_PERIODS = (15, 30, 60, 180, 360)
+KEEP = max(KEEP, max(HEAT_PERIODS) * 60)
+EXCLUDE = {int(x) for x in os.getenv("EXCLUDE_ALLIANCES", "").split(",") if x.strip().isdigit()}
+HOST = os.getenv("HOST", "0.0.0.0")
+PORT = int(os.getenv("PORT", 8080))
+STARTED_AT = time.time()
+DOTLAN = "https://evemaps.dotlan.net"
+ALLIANCE_TTL = 6 * 3600
+DOTLAN_ENABLED = os.getenv("DOTLAN_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off")
+MAX_SESSIONS = int(os.getenv("MAX_SESSIONS", 500))
+MAX_AUTH_STATES = 1000
+RATE_LIMIT_PER_MIN = max(1, int(os.getenv("RATE_LIMIT_PER_MIN", "120")))
+RATE_BURST = max(1, int(os.getenv("RATE_BURST", "60")))
+MAX_CONNECTIONS = max(1, int(os.getenv("MAX_CONNECTIONS", "64")))
+STATE_FILE = os.getenv("ZAMES_STATE_FILE", "").strip()
+if not STATE_FILE:
+    _state_dir = os.getenv("STATE_DIRECTORY", "").strip() or os.path.join(
+        os.path.expanduser("~"), ".local", "state", "zames")
+    STATE_FILE = os.path.join(_state_dir, "state.json.gz")
+MAX_STATE_BYTES = 64 * 1024 * 1024
+MAX_STATE_SYSTEMS = 5000
+MAX_STATE_KILLS = 300000
+MAX_KILLS_PER_SYSTEM = 20000
+STATE_COMPACT_EVERY = 20
+MAX_STATE_JOURNAL = 4 * 1024 * 1024
+_state_baseline = None
+
+EVE_CLIENT_ID = os.getenv("EVE_CLIENT_ID", "").strip()
+EVE_CLIENT_SECRET = os.getenv("EVE_CLIENT_SECRET", "").strip()
+EVE_REDIRECT_URI = os.getenv("EVE_REDIRECT_URI", "").strip()
+PUBLIC_URL = os.getenv("PUBLIC_URL", "").strip().rstrip("/")
+SSO_ENABLED = bool(EVE_CLIENT_ID and EVE_CLIENT_SECRET)
+SSO_SCOPES = "esi-location.read_location.v1 esi-location.read_ship_type.v1"
+SSO_FALLBACK = ("https://login.eveonline.com/v2/oauth/authorize",
+                "https://login.eveonline.com/v2/oauth/token")
+sso_meta = {"urls": None, "ts": 0}
+sessions, auth_states = {}, {}
+types_cache = {}
+blob_salt = secrets.token_hex(8)
+
+map_gz = None
+map_raw = None
+lock = threading.RLock()
+recent = {}
+active, ended = {}, []
+systems, names = {}, {}
+status = {"last_ok": 0, "seq": 0, "map": False}
+fights_cache = {"ts": 0, "raw": b"", "gz": b""}
+alliance_profiles = {}
+co_attack, hostility = Counter(), Counter()
+state_dirty = threading.Event()
+save_lock = threading.Lock()
+rate_buckets, rate_lock = {}, threading.Lock()
+metrics_counts = {"requests": 0, "rate_limited": 0, "state_saved": 0, "state_failed": 0, "feed_errors": 0}
+
+
+def log_json(level, event, **fields):
+    rec = {"ts": round(time.time(), 3), "level": level, "event": event}
+    rec.update(fields)
+    print(json.dumps(rec, ensure_ascii=False, separators=(",", ":")), flush=True)
+
+
+def audit(event, **fields):
+    metrics_counts["audit_events"] = metrics_counts.get("audit_events", 0) + 1
+    rec = {"ts": round(time.time(), 3), "audit": True, "event": event}
+    rec.update(fields)
+    print(json.dumps(rec, ensure_ascii=False, separators=(",", ":")), flush=True)
+
+
+
+def http(url, data=None, headers=None, timeout=15, limit=2_000_000):
+    h = {"User-Agent": UA, "Content-Type": "application/json",
+         "X-Compatibility-Date": "2026-08-01"}
+    if headers:
+        h.update(headers)
+    req = urllib.request.Request(url, data, h)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        raw = r.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError("response too large")
+    return json.loads(raw)
+
+
+def fetch_text(url, timeout=12, limit=2_000_000):
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        raw = r.read(limit + 1)
+        final = r.geturl()
+    if len(raw) > limit:
+        raise ValueError("response too large")
+    return raw.decode("utf-8", "replace"), final
+
+
+def esi_names(ids):
+    out = {}
+    clean = sorted({i for i in ids if valid_id(i)})
+    for i in range(0, len(clean), 1000):
+        got = http(f"{ESI}/universe/names/", json.dumps(clean[i:i + 1000]).encode())
+        if not isinstance(got, list):
+            continue
+        for n in got:
+            if isinstance(n, dict) and valid_id(n.get("id")) and isinstance(n.get("name"), str):
+                out[n["id"]] = n["name"][:256]
+    return out
+
+
+def _html_text(raw):
+    return re.sub(r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", " ", raw or ""))).strip()
+
+
+def parse_dotlan_overview(raw):
+    def cell(label):
+        m = re.search(r"<td[^>]*>\s*<b>\s*" + re.escape(label) +
+                      r"\s*</b>\s*</td>\s*<td[^>]*>(.*?)</td>", raw or "", re.I | re.S)
+        return _html_text(m.group(1)) if m else None
+    members, corp_count = cell("Members"), cell("Corporations")
+    path_m = re.search(r'href="(/alliance/[^"#?]+)"', raw or "")
+    return {"name": cell("Name"), "ticker": cell("Ticker"), "founded": cell("Founded"),
+            "members": int(members) if members and members.isdigit() else None,
+            "corporation_count": int(corp_count) if corp_count and corp_count.isdigit() else None,
+            "path": path_m.group(1) if path_m else None}
+
+
+def parse_dotlan_wars(raw, limit=6):
+    table = re.search(r'<table[^>]*class="[^"]*hoverlist[^"]*"[^>]*>(.*?)</table>',
+                      raw or "", re.I | re.S)
+    if not table:
+        return []
+    rows = re.findall(r'<tr[^>]*class="tlr\d+"[^>]*>(.*?)</tr>', table.group(1), re.I | re.S)
+    out = []
+    for row in rows:
+        if len(out) >= limit:
+            break
+        wid = re.search(r"/war/(\d+)", row)
+        if not wid:
+            continue
+        date = re.search(r'<span class="small">(\d{4}-\d{2}-\d{2})</span>', row)
+        links = re.findall(r'<a[^>]*href="/(alliance|corp)/[^"]+"[^>]*>(.*?)</a>', row, re.I | re.S)
+        parts = []
+        for kind, label in links[:2]:
+            name = _html_text(label)
+            if name:
+                parts.append({"kind": "alliance" if kind.lower() == "alliance" else "corp", "name": name})
+        item = {"id": int(wid.group(1)), "date": date.group(1) if date else None}
+        if len(parts) > 0:
+            item["aggressor"] = parts[0]
+        if len(parts) > 1:
+            item["defender"] = parts[1]
+        out.append(item)
+    return out
+
+
+def alliance_profile(aid):
+    if not valid_id(aid):
+        return None
+    now = time.time()
+    profile = {"id": aid, "name": names.get(aid, str(aid)), "fetched_at": now,
+               "source": [], "corporations": [], "wars": []}
+    try:
+        info = http(f"{ESI}/alliances/{aid}/", timeout=12)
+        if isinstance(info, dict):
+            profile["name"] = info.get("name") or profile["name"]
+            profile["ticker"] = info.get("ticker")
+            profile["founded"] = str(info.get("date_founded") or "")[:10] or None
+            profile["executor_corporation_id"] = info.get("executor_corporation_id")
+            profile["source"].append("ESI")
+    except Exception as e:
+        log_json("warn", "esi.alliance_failed", alliance_id=aid, error=type(e).__name__)
+    try:
+        ids = http(f"{ESI}/alliances/{aid}/corporations/", timeout=12)
+        ids = [i for i in ids if valid_id(i)] if isinstance(ids, list) else []
+        try:
+            found = esi_names(ids)
+        except Exception as e:
+            log_json("warn", "esi.corp_names_failed", alliance_id=aid, error=type(e).__name__)
+            found = {}
+        with lock:
+            names.update(found)
+            profile["corporations"] = [{"id": i, "name": names.get(i, str(i))} for i in ids]
+    except Exception as e:
+        log_json("warn", "esi.alliance_corps_failed", alliance_id=aid, error=type(e).__name__)
+    if DOTLAN_ENABLED:
+        try:
+            overview_raw, _ = fetch_text(f"{DOTLAN}/alliance/{aid}")
+            ov = parse_dotlan_overview(overview_raw)
+            if ov.get("name") and profile["name"] == str(aid):
+                profile["name"] = ov["name"]
+            profile["dotlan"] = {"members": ov.get("members"),
+                                 "corporation_count": ov.get("corporation_count"),
+                                 "founded": ov.get("founded"), "ticker": ov.get("ticker")}
+            path = ov.get("path") or f"/alliance/{aid}"
+            profile["dotlan_url"] = urljoin(DOTLAN, path)
+            profile["wars_url"] = urljoin(DOTLAN, path.rstrip("/") + "/wars")
+            try:
+                wars_raw, _ = fetch_text(profile["wars_url"])
+                profile["wars"] = parse_dotlan_wars(wars_raw, 6)
+            except Exception as e:
+                log_json("warn", "dotlan.wars_failed", alliance_id=aid, error=type(e).__name__)
+            profile["source"].append("Dotlan")
+        except Exception as e:
+            log_json("warn", "dotlan.alliance_failed", alliance_id=aid, error=type(e).__name__)
+    profile["source"] = "+".join(profile["source"]) or "none"
+    return profile
+
+
+def enrich_alliances_once(limit=6, max_fetch=2):
+    with lock:
+        counts = Counter()
+        for f in list(active.values()) + list(ended):
+            for k in f["kills"].values():
+                counts.update(a for a in (k.get("alliances") or ()) if a)
+        ids = [a for a, _ in counts.most_common(limit)]
+    now, done = time.time(), 0
+    for aid in ids:
+        old = alliance_profiles.get(aid)
+        if old and now - old.get("fetched_at", 0) < ALLIANCE_TTL:
+            continue
+        prof = alliance_profile(aid)
+        if not prof:
+            continue
+        with lock:
+            alliance_profiles[aid] = prof
+            names[aid] = names.get(aid, prof.get("name") or str(aid))
+            for c in prof.get("corporations", []):
+                names[c["id"]] = c["name"]
+        done += 1
+        if done >= max_fetch:
+            break
+    return done
+
+
+def enrich_loop():
+    time.sleep(15)
+    while True:
+        try:
+            enrich_alliances_once()
+        except Exception as e:
+            log_json("error", "enrich.failed", error=type(e).__name__, detail=str(e)[:200])
+        time.sleep(180)
+
+
+def health_detail():
+    now = time.time()
+    with lock:
+        rec_kills = sum(len(w) for w in recent.values())
+        payload = {"ok": now - status.get("last_ok", 0) < 120,
+                   "feed_ok": now - status.get("last_ok", 0) < 120,
+                   "map": bool(status.get("map")), "seq": int(status.get("seq") or 0),
+                   "systems": len(systems), "recent_systems": len(recent),
+                   "recent_kills": rec_kills, "active_fights": len(active),
+                   "ended_fights": len(ended), "names": len(names),
+                   "alliance_profiles": len(alliance_profiles),
+                   "state_dirty": state_dirty.is_set()}
+    try:
+        payload["state_size_bytes"] = os.path.getsize(STATE_FILE)
+    except OSError:
+        payload["state_size_bytes"] = 0
+    payload["uptime_seconds"] = int(max(0, now - STARTED_AT))
+    return payload
+
+
+def prometheus_metrics():
+    d = health_detail()
+    lines = [
+        "# HELP zames_feed_ok Whether the R2Z2 feed was recently reachable.",
+        "# TYPE zames_feed_ok gauge",
+        f"zames_feed_ok {1 if d['feed_ok'] else 0}",
+        "# TYPE zames_map_ready gauge",
+        f"zames_map_ready {1 if d['map'] else 0}",
+        "# TYPE zames_recent_kills gauge",
+        f"zames_recent_kills {d['recent_kills']}",
+        "# TYPE zames_recent_systems gauge",
+        f"zames_recent_systems {d['recent_systems']}",
+        "# TYPE zames_active_fights gauge",
+        f"zames_active_fights {d['active_fights']}",
+        "# TYPE zames_ended_fights gauge",
+        f"zames_ended_fights {d['ended_fights']}",
+        "# TYPE zames_alliance_profiles gauge",
+        f"zames_alliance_profiles {d['alliance_profiles']}",
+        "# TYPE zames_state_size_bytes gauge",
+        f"zames_state_size_bytes {d['state_size_bytes']}",
+        "# TYPE zames_feed_seq gauge",
+        f"zames_feed_seq {d['seq']}",
+        "# TYPE zames_uptime_seconds gauge",
+        f"zames_uptime_seconds {d['uptime_seconds']}",
+        "# TYPE zames_requests_total counter",
+        f"zames_requests_total {metrics_counts['requests']}",
+        "# TYPE zames_rate_limited_total counter",
+        f"zames_rate_limited_total {metrics_counts['rate_limited']}",
+        "# TYPE zames_state_saved_total counter",
+        f"zames_state_saved_total {metrics_counts['state_saved']}",
+        "# TYPE zames_state_failed_total counter",
+        f"zames_state_failed_total {metrics_counts['state_failed']}",
+        "# TYPE zames_feed_errors_total counter",
+        f"zames_feed_errors_total {metrics_counts['feed_errors']}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _jsonable(v):
+    if isinstance(v, dict):
+        return {str(k): _jsonable(val) for k, val in v.items()}
+    if isinstance(v, (set, tuple)):
+        return [_jsonable(x) for x in v]
+    if isinstance(v, list):
+        return [_jsonable(x) for x in v]
+    return v
+
+
+def _id_set(v):
+    if not isinstance(v, list) or len(v) > 100000:
+        return set()
+    out = set()
+    for x in v:
+        if valid_id(x):
+            out.add(x)
+    return out
+
+
+def _ship_counts(v, limit=100000):
+    if not isinstance(v, dict) or len(v) > limit:
+        return {}
+    out = {}
+    for t, n in list(v.items())[:limit]:
+        try:
+            ti, ni = int(t), int(n)
+        except Exception:
+            continue
+        if valid_id(ti) and 0 < ni <= 1000000:
+            out[ti] = ni
+    return out
+
+
+def _decode_kill(x):
+    try:
+        if not isinstance(x, dict):
+            return None
+        kid, sid, ts, isk = x.get("id"), x.get("system"), x.get("ts"), x.get("isk", 0)
+        if not valid_id(kid) or not valid_id(sid):
+            return None
+        if isinstance(ts, bool) or not isinstance(ts, (int, float)) or not math.isfinite(ts) or ts <= 0:
+            return None
+        if isinstance(isk, bool) or not isinstance(isk, (int, float)) or not math.isfinite(isk) or isk < 0:
+            isk = 0
+        vship = x.get("vship")
+        v_ally = x.get("v_ally")
+        v_corp = x.get("v_corp")
+        victim = x.get("victim")
+        if not valid_id(vship):
+            vship = None
+        if not valid_id(v_ally):
+            v_ally = None
+        if not valid_id(v_corp):
+            v_corp = None
+        if not valid_id(victim):
+            victim = None
+        aships = _ship_counts(x.get("aships") or {})
+        att_raw = x.get("att_allyships")
+        att = {}
+        if isinstance(att_raw, dict):
+            for a, sc in list(att_raw.items())[:1000]:
+                try:
+                    ai = int(a)
+                except Exception:
+                    continue
+                if ai < 0:
+                    continue
+                sc = _ship_counts(sc, 5000)
+                if sc:
+                    att[ai] = sc
+        if not att and aships:
+            att[0] = dict(aships)
+        corp_raw = x.get("att_allycorps")
+        att_corps = {}
+        if isinstance(corp_raw, dict):
+            for a, cs in list(corp_raw.items())[:1000]:
+                try:
+                    ai = int(a)
+                except Exception:
+                    continue
+                if ai < 0 or not isinstance(cs, list):
+                    continue
+                ids = {c for c in (int(v) for v in cs[:1000] if isinstance(v, int) and not isinstance(v, bool)) if c > 0}
+                if ids:
+                    att_corps[ai] = ids
+        return {"id": kid, "system": sid, "ts": float(ts), "isk": isk,
+                "victim": victim, "vship": vship, "v_ally": v_ally, "v_corp": v_corp,
+                "aships": aships, "att_allyships": att, "att_allycorps": att_corps,
+                "attacker_alliances": _id_set(x.get("attacker_alliances") or []),
+                "pilots": _id_set(x.get("pilots") or []),
+                "attackers": _id_set(x.get("attackers") or []),
+                "alliances": _id_set(x.get("alliances") or [])}
+    except Exception:
+        return None
+
+
+def state_payload():
+    with lock:
+        rec, total = {}, 0
+        systems_sorted = sorted(
+            recent.items(),
+            key=lambda kv: max((k.get("ts", 0) for k in kv[1].values()), default=0),
+            reverse=True,
+        )
+        for sid, bucket in systems_sorted:
+            if len(rec) >= MAX_STATE_SYSTEMS or total >= MAX_STATE_KILLS:
+                break
+            items = sorted(bucket.items(), key=lambda kv: kv[1].get("ts", 0), reverse=True)[:MAX_KILLS_PER_SYSTEM]
+            left = MAX_STATE_KILLS - total
+            if left <= 0:
+                break
+            items = items[:left]
+            if items:
+                rec[str(sid)] = {str(kid): k for kid, k in items}
+                total += len(items)
+        ended_view = _jsonable(ended)
+        return {"version": 1, "saved": time.time(), "seq": int(status.get("seq") or 0),
+                "recent": _jsonable(rec), "ended": ended_view, "names": _jsonable(names),
+                "limits": {"systems": MAX_STATE_SYSTEMS, "kills": MAX_STATE_KILLS,
+                           "per_system": MAX_KILLS_PER_SYSTEM}}
+
+
+def _write_atomic(path, data, mode=0o600):
+    directory = os.path.dirname(path) or "."
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    tmp = f"{path}.tmp.{os.getpid()}.{threading.get_ident()}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        try:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def _read_sha256(path):
+    side = path + ".sha256"
+    if not os.path.exists(side):
+        return None
+    try:
+        with open(side, "r", encoding="utf-8") as f:
+            return f.read(128).split()[0].lower()
+    except Exception:
+        return None
+
+
+def _file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _canonical(v):
+    if isinstance(v, dict):
+        return {str(k): _canonical(v[k]) for k in sorted(v, key=lambda x: str(x))}
+    if isinstance(v, (set, frozenset, tuple)):
+        return [_canonical(x) for x in sorted(v, key=lambda x: str(x))]
+    if isinstance(v, list):
+        return [_canonical(x) for x in v]
+    return v
+
+
+def _state_sig(v):
+    return json.dumps(_canonical(v), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _kill_sig(raw):
+    k = _decode_kill(raw)
+    return _state_sig(k) if k else None
+
+
+def _journal_path(path):
+    return path + ".journal"
+
+
+def _build_baseline(payload, gen, path):
+    kills, names = {}, {}
+    raw_recent = payload.get("recent") if isinstance(payload.get("recent"), dict) else {}
+    for sid, bucket in raw_recent.items():
+        if not isinstance(bucket, dict):
+            continue
+        for kid, item in bucket.items():
+            sig = _kill_sig(item)
+            if sig:
+                kills[f"{sid}:{kid}"] = sig
+    raw_names = payload.get("names") if isinstance(payload.get("names"), dict) else {}
+    for k, v in raw_names.items():
+        if isinstance(v, str):
+            names[str(k)] = v
+    return {"path": path, "gen": gen, "kills": kills, "names": names,
+            "ended": _state_sig(payload.get("ended", [])),
+            "seq": payload.get("seq", 0), "saves": 0}
+
+
+def _write_snapshot(payload):
+    raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
+    if len(raw) > MAX_STATE_BYTES:
+        raise ValueError("state too large")
+    packed = gzip.compress(raw, 5)
+    if os.path.exists(STATE_FILE):
+        try:
+            _decode_state_file(STATE_FILE)
+            with open(STATE_FILE, "rb") as f:
+                old = f.read(MAX_STATE_BYTES * 2 + 1)
+            _write_atomic(STATE_FILE + ".bak", old)
+            old_side = _read_sha256(STATE_FILE)
+            if old_side:
+                _write_atomic(STATE_FILE + ".bak.sha256",
+                              f"{old_side}  {os.path.basename(STATE_FILE)}.bak\n".encode())
+        except Exception as e:
+            log_json("warn", "state.backup_failed", path=STATE_FILE + ".bak", error=type(e).__name__)
+    _write_atomic(STATE_FILE, packed)
+    digest = hashlib.sha256(packed).hexdigest()
+    _write_atomic(STATE_FILE + ".sha256",
+                  f"{digest}  {os.path.basename(STATE_FILE)}\n".encode())
+    try:
+        os.unlink(_journal_path(STATE_FILE))
+    except FileNotFoundError:
+        pass
+    return payload.get("gen", "")
+
+
+def save_state():
+    global _state_baseline
+    with save_lock:
+        try:
+            payload = state_payload()
+            base = _state_baseline
+            need_snapshot = (
+                not base
+                or base.get("path") != STATE_FILE
+                or not isinstance(base.get("gen"), str)
+                or not os.path.exists(STATE_FILE)
+                or base.get("saves", 0) + 1 >= STATE_COMPACT_EVERY
+            )
+            if need_snapshot:
+                gen = secrets.token_hex(12)
+                payload["gen"] = gen
+                _write_snapshot(payload)
+                _state_baseline = _build_baseline(payload, gen, STATE_FILE)
+            else:
+                kills_sig, upserts, deletes = {}, {}, []
+                raw_recent = payload.get("recent") if isinstance(payload.get("recent"), dict) else {}
+                for sid, bucket in raw_recent.items():
+                    if not isinstance(bucket, dict):
+                        continue
+                    for kid, item in bucket.items():
+                        sig = _kill_sig(item)
+                        if not sig:
+                            continue
+                        key = f"{sid}:{kid}"
+                        kills_sig[key] = sig
+                        if base["kills"].get(key) != sig:
+                            upserts.setdefault(str(sid), {})[str(kid)] = item
+                for key in base["kills"]:
+                    if key not in kills_sig:
+                        sid, kid = key.split(":", 1)
+                        deletes.append([sid, kid])
+                names_now = {str(k): v for k, v in (payload.get("names") or {}).items()
+                             if isinstance(v, str)}
+                names_set = {k: v for k, v in names_now.items() if base["names"].get(k) != v}
+                names_del = [k for k in base["names"] if k not in names_now]
+                ended_sig = _state_sig(payload.get("ended", []))
+                ended_changed = ended_sig != base["ended"]
+                seq = payload.get("seq", 0)
+                if not (upserts or deletes or names_set or names_del or ended_changed or seq != base["seq"]):
+                    metrics_counts["state_saved"] += 1
+                    state_dirty.clear()
+                    return True
+                body = {"gen": base["gen"], "saved": payload.get("saved"), "seq": seq,
+                        "limits": payload.get("limits")}
+                if upserts:
+                    body["recent_set"] = upserts
+                if deletes:
+                    body["recent_del"] = deletes
+                if names_set:
+                    body["names_set"] = names_set
+                if names_del:
+                    body["names_del"] = names_del
+                if ended_changed:
+                    body["ended"] = payload.get("ended", [])
+                crc = hashlib.sha256(_state_sig(body).encode()).hexdigest()
+                line = json.dumps({**body, "crc": crc}, separators=(",", ":"),
+                                  ensure_ascii=False).encode() + b"\n"
+                jpath = _journal_path(STATE_FILE)
+                if os.path.exists(jpath) and os.path.getsize(jpath) + len(line) > MAX_STATE_JOURNAL:
+                    gen = secrets.token_hex(12)
+                    payload["gen"] = gen
+                    _write_snapshot(payload)
+                    _state_baseline = _build_baseline(payload, gen, STATE_FILE)
+                else:
+                    directory = os.path.dirname(STATE_FILE) or "."
+                    os.makedirs(directory, mode=0o700, exist_ok=True)
+                    fd = os.open(jpath, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+                    try:
+                        with os.fdopen(fd, "ab") as f:
+                            f.write(line)
+                            f.flush()
+                            os.fsync(f.fileno())
+                    finally:
+                        pass
+                    base["kills"] = kills_sig
+                    base["names"] = names_now
+                    base["ended"] = ended_sig
+                    base["seq"] = seq
+                    base["saves"] = base.get("saves", 0) + 1
+            metrics_counts["state_saved"] += 1
+            state_dirty.clear()
+            return True
+        except Exception as e:
+            metrics_counts["state_failed"] += 1
+            log_json("error", "state.save_failed", path=STATE_FILE, error=type(e).__name__)
+            return False
+
+
+def _decode_state_file(path):
+    if os.path.getsize(path) > MAX_STATE_BYTES * 2:
+        raise ValueError("state file too large")
+    expected = _read_sha256(path)
+    if expected and _file_sha256(path) != expected:
+        raise ValueError("state checksum mismatch")
+    with gzip.open(path, "rt", encoding="utf-8") as f:
+        raw = f.read(MAX_STATE_BYTES + 1)
+    if len(raw) > MAX_STATE_BYTES:
+        raise ValueError("state too large")
+    data = json.loads(raw)
+    if not isinstance(data, dict) or data.get("version") != 1:
+        raise ValueError("state version")
+    return data
+
+
+def _apply_state(data):
+    global co_attack, hostility
+    rec, end, nms = {}, [], {}
+    raw_recent = data.get("recent") if isinstance(data.get("recent"), dict) else {}
+    seen = set()
+    total = 0
+    for sid, bucket in list(raw_recent.items())[:MAX_STATE_SYSTEMS]:
+        try:
+            sid_i = int(sid)
+        except Exception:
+            continue
+        if not valid_id(sid_i) or not isinstance(bucket, dict):
+            continue
+        kd = {}
+        for kid, item in list(bucket.items())[:MAX_KILLS_PER_SYSTEM]:
+            if total >= MAX_STATE_KILLS:
+                break
+            k = _decode_kill(item)
+            if k and k["system"] == sid_i and k["id"] not in seen:
+                kd[k["id"]] = k
+                seen.add(k["id"])
+                total += 1
+        if kd:
+            rec[sid_i] = kd
+    for item in (data.get("ended") if isinstance(data.get("ended"), list) else [])[:20]:
+        if not isinstance(item, dict) or not isinstance(item.get("kills"), dict):
+            continue
+        try:
+            sid_i = int(item.get("system"))
+            ended_ts = float(item.get("ended", 0))
+        except Exception:
+            continue
+        if not valid_id(sid_i) or not math.isfinite(ended_ts):
+            continue
+        kd = {}
+        for kid, rawk in list(item["kills"].items())[:MAX_KILLS_PER_SYSTEM]:
+            k = _decode_kill(rawk)
+            if k and k["system"] == sid_i:
+                kd[k["id"]] = k
+        if kd:
+            end.append({"system": sid_i, "kills": kd, "ended": ended_ts})
+    raw_names = data.get("names") if isinstance(data.get("names"), dict) else {}
+    for k, v in list(raw_names.items())[:200000]:
+        try:
+            ki = int(k)
+        except Exception:
+            continue
+        if valid_id(ki) and isinstance(v, str) and len(v) <= 256:
+            nms[ki] = v
+    with lock:
+        recent.clear(); recent.update(rec)
+        ended[:] = end
+        names.clear(); names.update(nms)
+        seq = data.get("seq", 0)
+        if isinstance(seq, int) and not isinstance(seq, bool) and seq >= 0:
+            status["seq"] = seq
+        co_attack, hostility = Counter(), Counter()
+        seen_k = set()
+        for w in rec.values():
+            for k in w.values():
+                if k["id"] in seen_k:
+                    continue
+                seen_k.add(k["id"])
+                note_affinity(k)
+    state_dirty.clear()
+    return True
+
+
+def _apply_journal(data, path, gen):
+    jpath = _journal_path(path)
+    if not os.path.exists(jpath):
+        return 0
+    try:
+        if os.path.getsize(jpath) > MAX_STATE_BYTES:
+            raise ValueError("journal too large")
+        with open(jpath, "r", encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except Exception as e:
+        log_json("warn", "state.journal_read_failed", path=jpath, error=type(e).__name__)
+        return 0
+    applied = 0
+    for raw in lines:
+        if not raw.strip():
+            continue
+        try:
+            rec = json.loads(raw)
+            if not isinstance(rec, dict):
+                raise ValueError("journal entry")
+            if rec.get("gen") != gen:
+                break
+            crc = rec.get("crc")
+            body = {k: v for k, v in rec.items() if k != "crc"}
+            if not isinstance(crc, str) or not secrets.compare_digest(
+                    crc, hashlib.sha256(_state_sig(body).encode()).hexdigest()):
+                log_json("warn", "state.journal_crc_failed", path=jpath)
+                break
+            raw_recent = data.get("recent")
+            if not isinstance(raw_recent, dict):
+                raw_recent = {}
+                data["recent"] = raw_recent
+            for sid, bucket in (body.get("recent_set") or {}).items():
+                if not isinstance(bucket, dict):
+                    continue
+                target = raw_recent.get(sid)
+                if not isinstance(target, dict):
+                    target = {}
+                    raw_recent[sid] = target
+                for kid, item in bucket.items():
+                    target[kid] = item
+            for pair in body.get("recent_del") or []:
+                if isinstance(pair, list) and len(pair) == 2:
+                    bucket = raw_recent.get(str(pair[0]))
+                    if isinstance(bucket, dict):
+                        bucket.pop(str(pair[1]), None)
+                        if not bucket:
+                            raw_recent.pop(str(pair[0]), None)
+            raw_names = data.get("names")
+            if not isinstance(raw_names, dict):
+                raw_names = {}
+                data["names"] = raw_names
+            for k, v in (body.get("names_set") or {}).items():
+                if isinstance(v, str):
+                    raw_names[str(k)] = v
+            for k in body.get("names_del") or []:
+                raw_names.pop(str(k), None)
+            if "ended" in body:
+                data["ended"] = body["ended"]
+            if isinstance(body.get("seq"), int) and not isinstance(body.get("seq"), bool):
+                data["seq"] = body["seq"]
+            if isinstance(body.get("limits"), dict):
+                data["limits"] = body["limits"]
+            if body.get("saved") is not None:
+                data["saved"] = body.get("saved")
+            applied += 1
+        except Exception as e:
+            log_json("warn", "state.journal_failed", path=jpath, error=type(e).__name__)
+            break
+    return applied
+
+
+def load_state():
+    global _state_baseline
+    candidates = [STATE_FILE, STATE_FILE + ".bak"]
+    last_err = None
+    with save_lock:
+        _state_baseline = None
+        for path in candidates:
+            if not os.path.exists(path):
+                continue
+            try:
+                data = _decode_state_file(path)
+                gen = data.get("gen") if isinstance(data.get("gen"), str) else _file_sha256(path)[:24]
+                applied = _apply_journal(data, path, gen) if path == STATE_FILE else 0
+                ok = _apply_state(data)
+                if path == STATE_FILE:
+                    _state_baseline = _build_baseline(data, gen, path)
+                    _state_baseline["saves"] = min(applied, STATE_COMPACT_EVERY - 1)
+                    log_json("info", "state.loaded", path=path, systems=len(recent),
+                             ended=len(ended), journal=applied)
+                else:
+                    log_json("warn", "state.restored_backup", path=path)
+                return ok
+            except Exception as e:
+                last_err = e
+                log_json("warn", "state.load_failed", path=path, error=type(e).__name__, detail=str(e)[:200])
+        if last_err is not None:
+            return False
+        return False
+
+
+def excluded(k):
+    return bool(k.get("alliances") & EXCLUDE)
+
+
+def valid_id(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def safe_return(ret):
+    if not isinstance(ret, str) or not ret.startswith("/") or ret.startswith("//"):
+        return "/"
+    if "\\" in ret or any(ord(ch) < 32 or ord(ch) == 127 for ch in ret):
+        return "/"
+    return ret
+
+
+def parse(msg, now=None):
+    try:
+        if not isinstance(msg, dict):
+            return None
+        esi, zkb = msg.get("esi"), msg.get("zkb")
+        if not isinstance(esi, dict) or not isinstance(zkb, dict) or not esi or zkb.get("npc"):
+            return None
+        tm = esi.get("killmail_time")
+        if not isinstance(tm, str) or len(tm) > 64:
+            return None
+        when = datetime.fromisoformat(tm.replace("Z", "+00:00"))
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        ts = when.timestamp()
+        now_ts = time.time() if now is None else now
+        if now_ts - ts > KEEP or ts - now_ts > 300:
+            return None
+        raw_attackers = esi.get("attackers")
+        attackers = [p for p in raw_attackers if isinstance(p, dict)] if isinstance(raw_attackers, list) else []
+        victim = esi.get("victim") if isinstance(esi.get("victim"), dict) else {}
+        sid = esi.get("solar_system_id")
+        kid = msg.get("killmail_id")
+        if not valid_id(sid) or not valid_id(kid):
+            return None
+        isk = zkb.get("totalValue", 0)
+        if isinstance(isk, bool) or not isinstance(isk, (int, float)) or not math.isfinite(isk) or isk < 0:
+            isk = 0
+        vship = victim.get("ship_type_id")
+        if not valid_id(vship):
+            vship = None
+        v_ally = victim.get("alliance_id")
+        if not valid_id(v_ally):
+            v_ally = None
+        people = [victim] + attackers
+        aships, att_ships, att_alliances, att_corps = Counter(), {}, set(), {}
+        for p in attackers:
+            t = p.get("ship_type_id")
+            if not valid_id(t):
+                continue
+            aships[t] += 1
+            a = p.get("alliance_id") if valid_id(p.get("alliance_id")) else 0
+            c = p.get("corporation_id") if valid_id(p.get("corporation_id")) else 0
+            if a:
+                att_alliances.add(a)
+            d = att_ships.setdefault(a, Counter())
+            d[t] += 1
+            if c:
+                att_corps.setdefault(a, set()).add(c)
+        v_corp = victim.get("corporation_id") if valid_id(victim.get("corporation_id")) else None
+        k = {"id": kid, "system": sid, "ts": ts, "isk": isk,
+             "victim": victim.get("character_id") if valid_id(victim.get("character_id")) else None,
+             "vship": vship, "v_ally": v_ally, "v_corp": v_corp,
+             "aships": dict(aships),
+             "att_allyships": {a: dict(c) for a, c in att_ships.items()},
+             "att_allycorps": att_corps,
+             "attacker_alliances": att_alliances,
+             "pilots": {p["character_id"] for p in people if valid_id(p.get("character_id"))},
+             "attackers": {p["character_id"] for p in attackers if valid_id(p.get("character_id"))},
+             "alliances": {p["alliance_id"] for p in people if valid_id(p.get("alliance_id"))}}
+        if excluded(k):
+            return None
+        return k
+    except Exception:
+        return None
+
+
+def note_affinity(k):
+    als = sorted(k.get("attacker_alliances") or ())
+    for i, a in enumerate(als):
+        for b in als[i + 1:]:
+            co_attack[(a, b)] += 1
+    v = k.get("v_ally")
+    if v:
+        for a in als:
+            if a != v:
+                hostility[(min(a, v), max(a, v))] += 1
+
+
+def add(k):
+    with lock:
+        recent.setdefault(k["system"], {})[k["id"]] = k
+        if k["system"] in active:
+            active[k["system"]]["kills"][k["id"]] = k
+        note_affinity(k)
+        state_dirty.set()
+        if len(co_attack) > 200000 or len(hostility) > 200000:
+            co_attack.clear()
+            hostility.clear()
+
+
+def evaluate(now=None):
+    now = time.time() if now is None else now
+    with lock:
+        for sid in set(recent) | set(active):
+            keep = {i: k for i, k in recent.get(sid, {}).items() if now - k["ts"] <= KEEP}
+            if keep:
+                recent[sid] = keep
+            else:
+                recent.pop(sid, None)
+            win = {i: k for i, k in keep.items() if now - k["ts"] <= WINDOW}
+            pilots = set().union(*(k["pilots"] for k in win.values())) if win else set()
+            hot = len(win) >= MIN_KILLS and len(pilots) >= MIN_PILOTS
+            if sid not in active:
+                if hot:
+                    active[sid] = {"system": sid, "kills": dict(win)}
+            elif hot:
+                active[sid]["kills"] = dict(win)
+            else:
+                ended.insert(0, {**active.pop(sid), "ended": now})
+                del ended[20:]
+        if recent or active or ended:
+            state_dirty.set()
+
+
+def resolve():
+    aids, tids, cids = set(), set(), set()
+    with lock:
+        kills = [k for f in list(active.values()) + list(ended) for k in f["kills"].values()]
+        kills += [k for w in recent.values() for k in w.values()]
+        for k in kills:
+            aids |= k["alliances"]
+            if k.get("v_corp"):
+                cids.add(k["v_corp"])
+            for cs in (k.get("att_allycorps") or {}).values():
+                cids.update(cs)
+            if k.get("vship"):
+                tids.add(k["vship"])
+            tids.update((k.get("aships") or {}).keys())
+        aids -= names.keys()
+        tids -= names.keys()
+        cids -= names.keys()
+    for ids in (aids, tids, cids):
+        if not ids:
+            continue
+        try:
+            got = http(f"{ESI}/universe/names/", json.dumps(sorted(ids)[:1000]).encode())
+            with lock:
+                for n in got:
+                    names[n["id"]] = n["name"]
+        except Exception as e:
+            log_json("warn", "esi.names_failed", error=type(e).__name__)
+
+
+def ships(kills):
+    lost, used, sides = Counter(), Counter(), {}
+    for k in kills:
+        if k.get("vship"):
+            lost[k["vship"]] += 1
+        used.update(k.get("aships") or {})
+        aid = k.get("v_ally") or 0
+        side = sides.setdefault(aid, {"id": aid, "kills": 0, "isk": 0, "ships": Counter()})
+        side["kills"] += 1
+        side["isk"] += k.get("isk", 0)
+        if k.get("vship"):
+            side["ships"][k["vship"]] += 1
+    pack = lambda c, n=None: [{"id": t, "name": names.get(t, str(t)), "n": c}
+                              for t, c in (c.most_common(n) if n else c.most_common())]
+    loss_sides = []
+    for aid, side in sorted(sides.items(), key=lambda kv: (-kv[1]["isk"], -kv[1]["kills"], kv[0]))[:8]:
+        loss_sides.append({"id": aid, "name": names.get(aid, "Без альянса") if aid else "Без альянса",
+                           "kills": side["kills"], "isk": side["isk"],
+                           "ships": pack(side["ships"])})
+    return {"lost": pack(lost), "used": pack(used),
+            "lost_total": sum(lost.values()), "used_total": sum(used.values()),
+            "loss_sides": loss_sides, "battle_sides": battle_sides(kills)}
+
+
+def _affinity(a, b, stable=False):
+    if not a or not b or a == b:
+        return False
+    key = (a, b) if a < b else (b, a)
+    co, hos = co_attack.get(key, 0), hostility.get(key, 0)
+    return co >= (3 if stable else 1) and co > hos
+
+
+def battle_sides(kills):
+    ids = set()
+    for k in kills:
+        ids.add(k.get("v_ally") or 0)
+        ids.update((k.get("att_allyships") or {}).keys())
+    if not ids:
+        return []
+    parent = {i: i for i in ids}
+
+    def find(x):
+        while parent.get(x, x) != x:
+            parent[x] = parent.get(parent[x], parent[x])
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    local_co, local_hos = Counter(), Counter()
+    attackers_of = {}
+    for k in kills:
+        als = sorted({a for a in (k.get("att_allyships") or {}) if a})
+        for i, a in enumerate(als):
+            for b in als[i + 1:]:
+                local_co[(a, b) if a < b else (b, a)] += 1
+        v = k.get("v_ally") or 0
+        if v:
+            for a in als:
+                if a != v:
+                    local_hos[(a, v) if a < v else (v, a)] += 1
+            attackers_of.setdefault(v, set()).update(als)
+
+    for (a, b), co in local_co.items():
+        if co > local_hos.get((a, b), 0):
+            union(a, b)
+    victims = [v for v in ids if v and v in attackers_of]
+    for i, a in enumerate(victims):
+        for b in victims[i + 1:]:
+            if not (attackers_of[a] & attackers_of[b]):
+                continue
+            key = (a, b) if a < b else (b, a)
+            if local_hos.get(key, 0) == 0:
+                union(a, b)
+
+    groups = {}
+
+    def group(root):
+        return groups.setdefault(root, {"ids": set(), "corps": set(), "kills": 0, "isk": 0,
+                                        "lost": Counter(), "used": Counter()})
+
+    for k in kills:
+        v = k.get("v_ally") or 0
+        g = group(find(v))
+        if v:
+            g["ids"].add(v)
+        if k.get("v_corp"):
+            g["corps"].add(k["v_corp"])
+        g["kills"] += 1
+        g["isk"] += k.get("isk", 0)
+        if k.get("vship"):
+            g["lost"][k["vship"]] += 1
+        for aid, sc in (k.get("att_allyships") or {}).items():
+            h = group(find(aid))
+            if aid:
+                h["ids"].add(aid)
+            h["used"].update(sc)
+            for c in (k.get("att_allycorps") or {}).get(aid, ()):
+                h["corps"].add(c)
+
+    pack = lambda c: [{"id": t, "name": names.get(t, str(t)), "n": n} for t, n in c.most_common()]
+    out = []
+    for root, g in groups.items():
+        member_ids = sorted({a for a in g["ids"] if a})
+        member_names = [names.get(a, str(a)) for a in member_ids]
+        if not member_names:
+            name = "Без альянса"
+        elif len(member_names) <= 2:
+            name = " + ".join(member_names)
+        else:
+            name = " + ".join(member_names[:2]) + f" + ещё {len(member_names) - 2}"
+        corps = sorted(({"id": c, "name": names.get(c, str(c))} for c in g["corps"]),
+                       key=lambda x: (x["name"].casefold(), x["id"]))
+        out.append({"key": root, "name": name,
+                    "alliances": [{"id": a, "name": names.get(a, str(a))} for a in member_ids],
+                    "corps": corps, "estimated": True,
+                    "kills_lost": g["kills"], "isk_lost": g["isk"],
+                    "lost_total": sum(g["lost"].values()), "used_total": sum(g["used"].values()),
+                    "ships_lost": pack(g["lost"]), "ships_used": pack(g["used"])})
+    return sorted(out, key=lambda x: (-x["isk_lost"], -x["kills_lost"], x["key"] or 0))
+
+
+def view(f):
+    now, kills = f.get("ended", time.time()), list(f["kills"].values())
+    bars = [0] * 15
+    for k in kills:
+        age = int((now - k["ts"]) // 60)
+        if 0 <= age < 15:
+            bars[14 - age] += 1
+    top = Counter(a for k in kills for a in k["alliances"]).most_common(4)
+    s = systems.get(f["system"], {})
+    return {"system_id": f["system"], "name": s.get("name", str(f["system"])),
+            "sec": s.get("sec"), "region": s.get("region", ""), "kills": len(kills),
+            "pilots": len(set().union(*(k["pilots"] for k in kills))),
+            "isk": sum(k["isk"] for k in kills), "bars": bars,
+            "minutes": int((now - min(k["ts"] for k in kills)) // 60),
+            "trend": sum(bars[10:]) - sum(bars[5:10]),
+            "alliances": [{"id": a, "name": names.get(a, "…")} for a, _ in top],
+            "dark": any(99004804 in k.get("alliances", ()) for k in kills),
+            "ships": ships(kills), "ended": f.get("ended")}
+
+
+def gangs(now=None):
+    now = time.time() if now is None else now
+    with lock:
+        all_kills = [k for w in recent.values() for k in w.values() if now - k["ts"] <= HEAT_KEEP]
+    groups, by_pilot, next_gid = {}, {}, 0
+    for k in sorted(all_kills, key=lambda k: (k["ts"], k["id"])):
+        if not 2 <= len(k["attackers"]) <= GANG_MAX:
+            continue
+        gid = next_gid
+        next_gid += 1
+        g = {"p": set(k["attackers"]), "k": [k]}
+        groups[gid] = g
+        for p in g["p"]:
+            by_pilot.setdefault(p, set()).add(gid)
+        while True:
+            cand = Counter()
+            for p in g["p"]:
+                for other in by_pilot.get(p, ()):
+                    if other != gid:
+                        cand[other] += 1
+            more = [other for other, c in cand.items() if c >= 2]
+            if not more:
+                break
+            for other in more:
+                h = groups.pop(other, None)
+                if not h:
+                    continue
+                for p in h["p"]:
+                    s = by_pilot.get(p)
+                    if s:
+                        s.discard(other)
+                        if not s:
+                            by_pilot.pop(p, None)
+                g["p"] |= h["p"]
+                g["k"] += h["k"]
+                for p in h["p"]:
+                    by_pilot.setdefault(p, set()).add(gid)
+    out = []
+    for g in groups.values():
+        kills = sorted({k["id"]: k for k in g["k"]}.values(), key=lambda k: (k["ts"], k["id"]))
+        if len(kills) < 2 or not GANG_MIN <= len(g["p"]) <= GANG_MAX:
+            continue
+        trail = []
+        for k in kills:
+            if not trail or trail[-1] != k["system"]:
+                trail.append(k["system"])
+        top = Counter(a for k in kills for a in k["alliances"]).most_common(3)
+        out.append({"system_id": trail[-1], "trail": trail, "kills": len(kills),
+                    "pilots": len(g["p"]), "isk": sum(k["isk"] for k in kills),
+                    "ago": int((now - kills[-1]["ts"]) // 60),
+                    "ships": ships(kills),
+                    "dark": any(99004804 in k.get("alliances", ()) for k in kills),
+                    "alliances": [{"id": a, "name": names.get(a, "…")} for a, _ in top]})
+    return sorted(out, key=lambda g: (g["ago"], -g["kills"]))[:30]
+
+
+def heat_by(now=None):
+    now = time.time() if now is None else now
+    periods = sorted(set(HEAT_PERIODS) | {max(1, HEAT_KEEP // 60)})
+    out = {str(m): [] for m in periods}
+    with lock:
+        items = [(s, [(now - k["ts"], 99004804 in k.get("alliances", ())) for k in w.values()])
+                 for s, w in recent.items() if w]
+    for s, data in items:
+        if not data:
+            continue
+        newest = min(a for a, _ in data)
+        for m in periods:
+            span = m * 60
+            if newest > span:
+                continue
+            rows = [(a, dark) for a, dark in data if a <= span]
+            n = len(rows)
+            if n:
+                dark_n = sum(1 for _, dark in rows if dark)
+                out[str(m)].append([s, n, int(newest // 60), dark_n])
+    return out
+
+
+def build_fights(now=None):
+    now = time.time() if now is None else now
+    ok = now - status["last_ok"] < 120
+    with lock:
+        heat_all = heat_by(now)
+        hw = max(1, HEAT_KEEP // 60)
+        relevant = set()
+        for f in list(active.values()) + list(ended):
+            for k in f["kills"].values():
+                relevant.update(a for a in (k.get("alliances") or ()) if a)
+        data = {"feed_ok": ok, "rule": [MIN_KILLS, MIN_PILOTS], "window": WINDOW // 60,
+                "gang_rule": [GANG_MIN, GANG_MAX], "gang_window": hw,
+                "exclude": sorted(EXCLUDE),
+                "active": sorted(map(view, active.values()), key=lambda f: -f["kills"]),
+                "ended": [view(f) for f in ended], "gangs": gangs(now),
+                "heat": heat_all.get(str(hw), []), "heat_by": heat_all,
+                "heat_window": hw, "heat_periods": sorted(heat_all, key=int),
+                "names": {s: systems[s] for s in set(recent) | set(active) if s in systems},
+                "alliance_profiles": {str(a): alliance_profiles[a] for a in relevant
+                                      if a in alliance_profiles}}
+    raw = json.dumps(data).encode()
+    return {"ts": now, "raw": raw, "gz": gzip.compress(raw, 5)}
+
+
+def load_map():
+    global map_gz, map_raw
+    def raw(url):
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=90) as r:
+            b = r.read()
+        return gzip.decompress(b) if b[:2] == b"\x1f\x8b" else b
+    while map_gz is None:
+        try:
+            tables = json.loads(raw(SDE))["tables"]
+            def table(n):
+                return [json.loads(l) for l in raw(urljoin(SDE, tables[n]["jsonl"]["url"])).splitlines() if l]
+            regions = {r["regionID"]: r["name"]["en"] for r in table("mapRegions")}
+            rows, local = [], {}
+            for y in table("mapSolarSystems"):
+                sid = y["solarSystemID"]
+                info = {"name": y["name"]["en"], "sec": y["securityStatus"],
+                        "region": regions.get(y["regionID"], "")}
+                local[sid] = info
+                if sid < 31000000:
+                    p = y.get("position2D") or {"x": y["position"]["x"], "y": y["position"]["z"]}
+                    rows.append([sid, p["x"], p["y"], round(info["sec"], 2), info["name"], info["region"]])
+            gates = set()
+            for y in table("mapStargates"):
+                a, b = y["solarSystemID"], y["destination"]["solarSystemID"]
+                if a != b:
+                    gates.add((min(a, b), max(a, b)))
+            payload = json.dumps({"systems": rows, "gates": sorted(gates)}).encode()
+            with lock:
+                systems.update(local)
+                map_gz = gzip.compress(payload)
+                map_raw = payload
+            status["map"] = True
+            log_json("info", "sde.loaded", systems=len(rows), gates=len(gates))
+        except Exception as e:
+            log_json("warn", "sde.failed", error=type(e).__name__, detail=str(e)[:200])
+            time.sleep(60)
+
+
+def sso_endpoints():
+    global sso_meta
+    if sso_meta["urls"] and time.time() - sso_meta["ts"] < 3600:
+        return sso_meta["urls"]
+    try:
+        meta = http("https://login.eveonline.com/.well-known/oauth-authorization-server")
+        urls = (meta["authorization_endpoint"], meta["token_endpoint"])
+        if not all(isinstance(u, str) and urlparse(u).scheme == "https" for u in urls):
+            raise ValueError("SSO endpoints must use https")
+        sso_meta = {"urls": urls, "ts": time.time()}
+        return urls
+    except Exception as e:
+        log_json("warn", "sso.metadata_failed", error=type(e).__name__)
+        return SSO_FALLBACK
+
+
+def jwt_claims(token):
+    try:
+        p = token.split(".")[1]
+        p += "=" * (-len(p) % 4)
+        return json.loads(base64.urlsafe_b64decode(p))
+    except Exception:
+        return {}
+
+
+def sso_token(data):
+    _, token_url = sso_endpoints()
+    basic = base64.b64encode(f"{EVE_CLIENT_ID}:{EVE_CLIENT_SECRET}".encode()).decode()
+    req = urllib.request.Request(token_url, urlencode(data).encode(),
+                                 {"Authorization": "Basic " + basic,
+                                  "Content-Type": "application/x-www-form-urlencoded",
+                                  "User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.load(r)
+
+
+def new_session(tok):
+    claims = jwt_claims(tok.get("access_token", ""))
+    sub = str(claims.get("sub", ""))
+    cid = int(sub.split(":")[-1]) if sub.startswith("CHARACTER:EVE:") and sub.split(":")[-1].isdigit() else None
+    if not cid:
+        return None
+    name = claims.get("name") or str(cid)
+    sid = secrets.token_urlsafe(32)
+    with lock:
+        while len(sessions) >= MAX_SESSIONS:
+            sessions.pop(next(iter(sessions)))
+        sessions[sid] = {"character_id": cid, "name": name, "lock": threading.Lock(),
+                         "csrf": secrets.token_urlsafe(32),
+                         "access_token": tok["access_token"],
+                         "refresh_token": tok.get("refresh_token", ""),
+                         "expires_at": time.time() + int(tok.get("expires_in", 1199)),
+                         "loc": None, "loc_ts": 0, "ship": None, "ship_ts": 0}
+    return sid
+
+
+def refresh_session(sess):
+    data = {"grant_type": "refresh_token", "refresh_token": sess["refresh_token"]}
+    try:
+        tok = sso_token(data)
+    except Exception as e:
+        log_json("warn", "sso.refresh_failed", error=type(e).__name__)
+        return False
+    sess["access_token"] = tok["access_token"]
+    sess["refresh_token"] = tok.get("refresh_token") or sess["refresh_token"]
+    sess["expires_at"] = time.time() + int(tok.get("expires_in", 1199))
+    return True
+
+
+def esi_authed(path, sess):
+    if sess["expires_at"] < time.time() + 60:
+        if not refresh_session(sess):
+            return None
+    req = urllib.request.Request(ESI + path, headers={
+        "User-Agent": UA, "Authorization": "Bearer " + sess["access_token"],
+        "X-Compatibility-Date": "2026-08-01"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return json.load(r)
+
+
+def session_user(sess):
+    now = time.time()
+    if now - sess["loc_ts"] > 15:
+        try:
+            loc = esi_authed(f"/characters/{sess['character_id']}/location/", sess)
+            sess["loc"] = loc if loc is not None else sess["loc"]
+            sess["loc_ts"] = now
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                return None
+            sess["loc_ts"] = now - 5
+        except Exception as e:
+            log_json("warn", "esi.location_failed", error=type(e).__name__)
+            sess["loc_ts"] = now - 5
+    if now - sess["ship_ts"] > 60:
+        try:
+            ship = esi_authed(f"/characters/{sess['character_id']}/ship/", sess)
+            tid = ship.get("ship_type_id") if ship else None
+            sname = None
+            if tid:
+                sname = types_cache.get(tid)
+                if not sname:
+                    try:
+                        sname = http(f"{ESI}/universe/types/{tid}/").get("name")
+                        types_cache[tid] = sname
+                    except Exception:
+                        sname = None
+            sess["ship"] = {"type_id": tid, "name": sname}
+            sess["ship_ts"] = now
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                return None
+            sess["ship_ts"] = now - 30
+        except Exception:
+            sess["ship_ts"] = now - 30
+    loc = sess.get("loc") or {}
+    sysid = loc.get("solar_system_id")
+    s = systems.get(sysid, {}) if sysid else {}
+    return {"logged_in": True, "character_id": sess["character_id"], "name": sess["name"],
+            "csrf": sess.get("csrf", ""),
+            "system_id": sysid, "system_name": s.get("name"),
+            "sec": s.get("sec"), "region": s.get("region"),
+            "station_id": loc.get("station_id"), "structure_id": loc.get("structure_id"),
+            "ship": sess.get("ship"), "updated_at": sess.get("loc_ts")}
+
+
+def follow():
+    seq, idle = None, time.time()
+    while True:
+        try:
+            if seq is None:
+                seq = http(f"{FEED}/sequence.json")["sequence"] - (0 if status["seq"] else BACKFILL)
+            msg = http(f"{FEED}/{seq}.json")
+            status.update(last_ok=time.time(), seq=seq)
+            seq, idle = seq + 1, time.time()
+            k = parse(msg)
+            if k:
+                add(k)
+            time.sleep(0.15)
+        except urllib.error.HTTPError as e:
+            metrics_counts["feed_errors"] += 1
+            if e.code == 404:
+                status["last_ok"] = time.time()
+                if time.time() - idle > 900:
+                    seq, idle = None, time.time()
+                time.sleep(6)
+            else:
+                log_json("warn", "feed.http_error", code=e.code)
+                wait = 600 if e.code in (403, 429) else 30
+                ra = e.headers.get("Retry-After") if e.headers else None
+                if e.code in (403, 429) and ra and ra.isdigit():
+                    wait = max(wait, int(ra))
+                time.sleep(wait)
+        except Exception as e:
+            metrics_counts["feed_errors"] += 1
+            log_json("warn", "feed.failed", error=type(e).__name__)
+            time.sleep(30)
+
+
+def analyze():
+    global fights_cache
+    last_save = 0.0
+    while True:
+        try:
+            evaluate()
+            resolve()
+            fights_cache = build_fights()
+            now = time.time()
+            if state_dirty.is_set() and now - last_save >= 30:
+                if save_state():
+                    last_save = now
+        except Exception as e:
+            log_json("error", "analyze.failed", error=type(e).__name__, detail=str(e)[:200])
+        time.sleep(10)
+
+
+def client_ip(peer, headers):
+    ip = str(peer or "")
+    if ip in ("127.0.0.1", "::1") and headers is not None:
+        cand = (headers.get("X-Real-IP") or headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+        try:
+            if cand:
+                ipaddress.ip_address(cand)
+                ip = cand
+        except ValueError:
+            pass
+    return ip
+
+
+def rate_allow(ip, now=None):
+    now = time.time() if now is None else now
+    cap = float(RATE_BURST)
+    rate = RATE_LIMIT_PER_MIN / 60.0
+    with rate_lock:
+        if len(rate_buckets) > 20000:
+            for k, (_, ts) in list(rate_buckets.items()):
+                if now - ts > 600:
+                    rate_buckets.pop(k, None)
+        tokens, ts = rate_buckets.get(ip, (cap, now))
+        tokens = min(cap, tokens + max(0.0, now - ts) * rate)
+        if tokens >= 1.0:
+            rate_buckets[ip] = (tokens - 1.0, now)
+            return True, 0.0
+        rate_buckets[ip] = (tokens, now)
+        return False, (1.0 - tokens) / rate
+
+
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 128
+
+    def __init__(self, *args, **kwargs):
+        self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            try:
+                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\n"
+                                b"Connection: close\r\nContent-Length: 0\r\n\r\n")
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+
+class Web(BaseHTTPRequestHandler):
+    server_version = "zames"
+    timeout = 20
+    max_headers = 100
+
+    def version_string(self):
+        return "zames"
+
+    def security_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Permissions-Policy", "geolocation=(), microphone=(), camera=(), payment=(), usb=()")
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self'; script-src 'self'; style-src 'self'; "
+                         "img-src 'self' data: https://images.evetech.net; font-src 'self'; "
+                         "connect-src 'self'; worker-src 'none'; manifest-src 'self'; "
+                         "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+
+    def send(self, body, ctype, code=200, headers=None):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.security_headers()
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    def redirect(self, loc, headers=None):
+        self.send_response(302)
+        self.send_header("Location", loc)
+        self.send_header("Content-Length", "0")
+        self.security_headers()
+        for k, v in (headers or {}).items():
+            values = v if isinstance(v, (list, tuple)) else [v]
+            for item in values:
+                self.send_header(k, item)
+        self.end_headers()
+
+    def cookie(self, name):
+        raw = self.headers.get("Cookie")
+        if not raw:
+            return None
+        try:
+            c = SimpleCookie(raw)
+            m = c.get(name)
+            return m.value if m else None
+        except Exception:
+            return None
+
+    def cookie_token(self):
+        return self.cookie("zames_session")
+
+    def secure_cookie(self):
+        return (self.headers.get("X-Forwarded-Proto", "").lower() == "https"
+                or PUBLIC_URL.startswith("https://"))
+
+    def cookie_attrs(self, max_age, path="/"):
+        attrs = f"HttpOnly; SameSite=Lax; Path={path}; Max-Age={max_age}"
+        if self.secure_cookie():
+            attrs += "; Secure"
+        return attrs
+
+    def callback_url(self):
+        if EVE_REDIRECT_URI:
+            return EVE_REDIRECT_URI
+        if PUBLIC_URL:
+            return PUBLIC_URL + "/auth/callback"
+        host = (self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "").strip()
+        if len(host) > 255 or not re.fullmatch(r"[A-Za-z0-9.-]+(?::[0-9]{1,5})?", host):
+            host = "localhost"
+        proto = "https" if self.secure_cookie() else "http"
+        return f"{proto}://{host}/auth/callback"
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        global fights_cache
+        u = urlparse(self.path)
+        path = u.path
+        qs = parse_qs(u.query)
+        now = time.time()
+        metrics_counts["requests"] += 1
+        allowed, retry = rate_allow(client_ip(self.client_address[0] if self.client_address else "", self.headers), now)
+        if not allowed:
+            metrics_counts["rate_limited"] += 1
+            self.send(b"too many requests", "text/plain", 429,
+                      {"Retry-After": str(max(1, int(retry) + 1)), "Cache-Control": "no-store"})
+            return
+        ok = now - status["last_ok"] < 120
+        if path == "/":
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html"), "rb") as fh:
+                self.send(fh.read(), "text/html", 200, {"Cache-Control": "no-cache"})
+            return
+        if path in ("/app.css", "/app.js"):
+            name = path[1:]
+            try:
+                with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), "rb") as fh:
+                    self.send(fh.read(), "text/css" if name.endswith(".css") else "application/javascript",
+                              200, {"Cache-Control": "no-cache"})
+            except OSError:
+                self.send(b"not found", "text/plain", 404)
+            return
+        if path == "/favicon.ico":
+            self.send(b"", "image/x-icon", 204)
+            return
+        if path in ("/fonts/roboto-condensed-700-cyr.woff2", "/fonts/roboto-condensed-700-lat.woff2"):
+            name = path.rsplit("/", 1)[-1]
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", name), "rb") as fh:
+                self.send(fh.read(), "font/woff2", 200, {"Cache-Control": "public, max-age=31536000, immutable"})
+            return
+        if path == "/api/fights":
+            c = fights_cache
+            if not c["raw"] or now - c["ts"] > 20:
+                c = build_fights(now)
+                fights_cache = c
+            headers = {"Cache-Control": "no-store", "Vary": "Accept-Encoding"}
+            body = c["raw"]
+            if "gzip" in (self.headers.get("Accept-Encoding") or "").lower():
+                body, headers["Content-Encoding"] = c["gz"], "gzip"
+            self.send(body, "application/json", 200, headers)
+            return
+        if path == "/api/map":
+            raw, packed = map_raw, map_gz
+            if raw is None or packed is None:
+                self.send(b"loading", "text/plain", 503)
+                return
+            headers = {"Cache-Control": "public, max-age=3600", "Vary": "Accept-Encoding"}
+            body = raw
+            if "gzip" in (self.headers.get("Accept-Encoding") or "").lower():
+                body, headers["Content-Encoding"] = packed, "gzip"
+            self.send(body, "application/json", 200, headers)
+            return
+        if path == "/healthz":
+            payload = {**status, "feed_ok": ok, "sso": SSO_ENABLED,
+                       "systems": len(systems) if status["map"] else 0}
+            self.send(json.dumps(payload).encode(), "application/json", 200 if ok else 503, {"Cache-Control": "no-store"})
+            return
+        if path == "/api/health":
+            payload = health_detail()
+            payload["sso"] = SSO_ENABLED
+            self.send(json.dumps(payload).encode(), "application/json", 200 if ok else 503, {"Cache-Control": "no-store"})
+            return
+        if path == "/metrics":
+            self.send(prometheus_metrics().encode(), "text/plain; version=0.0.4", 200, {"Cache-Control": "no-store"})
+            return
+        if path == "/api/me":
+            body = {"sso": SSO_ENABLED}
+            tok = self.cookie_token()
+            with lock:
+                sess = sessions.get(tok) if tok else None
+            if sess:
+                sess_lock = sess.setdefault("lock", threading.Lock())
+                with sess_lock:
+                    info = session_user(sess)
+                if info:
+                    body.update(info)
+                else:
+                    with lock:
+                        sessions.pop(tok, None)
+                    body["logged_in"] = False
+            else:
+                body["logged_in"] = False
+            self.send(json.dumps(body).encode(), "application/json", 200, {"Cache-Control": "no-store"})
+            return
+        if path == "/auth/login":
+            if not SSO_ENABLED:
+                self.send(b"SSO disabled", "text/plain", 404)
+                return
+            audit("auth.login_started", ip=client_ip(self.client_address[0] if self.client_address else "", self.headers))
+            state = secrets.token_urlsafe(24)
+            ret = safe_return(qs.get("return", ["/"])[0])
+            redirect_uri = self.callback_url()
+            with lock:
+                for s, v in list(auth_states.items()):
+                    if v[0] < now:
+                        auth_states.pop(s, None)
+                while len(auth_states) >= MAX_AUTH_STATES:
+                    auth_states.pop(next(iter(auth_states)))
+                auth_states[state] = (now + 600, redirect_uri, ret)
+            auth_url, _ = sso_endpoints()
+            query = urlencode({"response_type": "code", "client_id": EVE_CLIENT_ID,
+                               "redirect_uri": redirect_uri, "scope": SSO_SCOPES,
+                               "state": state})
+            self.redirect(auth_url + "?" + query,
+                          {"Set-Cookie": f"zames_oauth={state}; {self.cookie_attrs(600, '/auth')}"})
+            return
+        if path == "/auth/callback":
+            if not SSO_ENABLED:
+                self.send(b"SSO disabled", "text/plain", 404)
+                return
+            state = qs.get("state", [""])[0]
+            code = qs.get("code", [""])[0]
+            with lock:
+                st = auth_states.pop(state, None)
+            clear_state = f"zames_oauth=; {self.cookie_attrs(0, '/auth')}"
+            saved_state = self.cookie("zames_oauth")
+            if (not st or st[0] < now or not code or not saved_state
+                    or not secrets.compare_digest(saved_state, state)):
+                audit("auth.login_failed", reason="state", ip=client_ip(self.client_address[0] if self.client_address else "", self.headers))
+                self.redirect("/?login=error", {"Set-Cookie": clear_state})
+                return
+            try:
+                tok = sso_token({"grant_type": "authorization_code", "code": code,
+                                 "redirect_uri": st[1]})
+                sid = new_session(tok)
+                if not sid:
+                    raise ValueError("no character")
+            except Exception as e:
+                audit("auth.login_failed", reason=type(e).__name__, ip=client_ip(self.client_address[0] if self.client_address else "", self.headers))
+                self.redirect("/?login=error", {"Set-Cookie": clear_state})
+                return
+            base, _, frag = st[2].partition("#")
+            base += ("&" if "?" in base else "?") + "login=ok"
+            audit("auth.login", character_id=sessions.get(sid, {}).get("character_id"),
+                  ip=client_ip(self.client_address[0] if self.client_address else "", self.headers))
+            self.redirect(base + ("#" + frag if frag else ""),
+                          {"Set-Cookie": [f"zames_session={sid}; {self.cookie_attrs(2592000)}",
+                                          clear_state]})
+            return
+        if path == "/auth/logout":
+            self.send(b"method not allowed", "text/plain", 405, {"Allow": "POST"})
+            return
+        self.send(b"not found", "text/plain", 404)
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        now = time.time()
+        metrics_counts["requests"] += 1
+        ip = client_ip(self.client_address[0] if self.client_address else "", self.headers)
+        allowed, retry = rate_allow(ip, now)
+        if not allowed:
+            metrics_counts["rate_limited"] += 1
+            self.send(b"too many requests", "text/plain", 429,
+                      {"Retry-After": str(max(1, int(retry) + 1)), "Cache-Control": "no-store"})
+            return
+        if path != "/auth/logout":
+            self.send(b"not found", "text/plain", 404)
+            return
+        tok = self.cookie_token()
+        with lock:
+            sess = sessions.get(tok) if tok else None
+        if not sess:
+            self.send(b"not logged in", "text/plain", 401)
+            return
+        supplied = self.headers.get("X-CSRF-Token") or ""
+        expected = sess.get("csrf", "")
+        if not supplied or not expected or not secrets.compare_digest(supplied, expected):
+            audit("auth.csrf_failed", ip=ip)
+            self.send(b"csrf token mismatch", "text/plain", 403)
+            return
+        with lock:
+            sessions.pop(tok, None)
+        audit("auth.logout", character_id=sess.get("character_id"), ip=ip)
+        self.send(b"", "text/plain", 204, {"Set-Cookie": f"zames_session=; {self.cookie_attrs(0)}"})
+
+    def log_message(self, *a):
+        pass
+
+
+if __name__ == "__main__":
+    load_state()
+    targets = [load_map, follow, analyze]
+    if DOTLAN_ENABLED:
+        targets.append(enrich_loop)
+    for target in targets:
+        threading.Thread(target=target, daemon=True).start()
+    srv = BoundedThreadingHTTPServer((HOST, PORT), Web)
+    stop = threading.Event()
+
+    def shutdown_handler(signum, frame):
+        stop.set()
+
+    signal.signal(signal.SIGTERM, shutdown_handler)
+    signal.signal(signal.SIGINT, shutdown_handler)
+    log_json("info", "server.start", host=HOST, port=PORT, sso=SSO_ENABLED,
+             dotlan=DOTLAN_ENABLED, state_file=STATE_FILE)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        while not stop.wait(1):
+            pass
+    finally:
+        srv.shutdown()
+        save_state()
+        srv.server_close()

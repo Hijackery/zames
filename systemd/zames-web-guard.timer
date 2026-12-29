@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the Zames site block every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=1s
+RandomizedDelaySec=0
+Unit=zames-web-guard.service
+
+[Install]
+WantedBy=timers.target

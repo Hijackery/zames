@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#071320">
+<title>Где сейчас замес? — карта боёв EVE Online</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23071320'/%3E%3Ccircle cx='16' cy='16' r='8' fill='none' stroke='%23ff6a3d' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='2.5' fill='%234cc3f0'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" title="DarkSide">
+        <img id="dsLogo" src="https://images.evetech.net/alliances/99004804/logo?size=64" alt="Логотип альянса DarkSide" width="26" height="26" referrerpolicy="no-referrer">
+        <span id="logoFallback" class="brand-fallback" hidden>DS</span>
+      </span>
+      <div class="brand-text">
+        <h1>Где сейчас замес?</h1>
+        <p class="brand-sub">Мониторинг боёв New Eden · <b>by DarkSide</b></p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <div class="feed-pill" id="feedPill" data-state="wait" aria-live="polite"><i></i><span id="feedText">Подключение</span></div>
+      <div class="theme-switch" role="group" aria-label="Тема оформления">
+        <button type="button" data-theme-btn="light" aria-pressed="false" title="Светлая тема" aria-label="Светлая тема"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+        <button type="button" data-theme-btn="dark" aria-pressed="true" title="Тёмная тема" aria-label="Тёмная тема"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>
+        <button type="button" data-theme-btn="deep" aria-pressed="false" title="Чёрная тема (OLED)" aria-label="Чёрная тема (OLED)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/></svg></button>
+      </div>
+      <div id="authBox"></div>
+    </div>
+  </header>
+  <main class="workspace">
+    <section class="map-stage" id="mapbox" aria-label="Карта New Eden">
+      <canvas id="map" tabindex="0" role="application" aria-label="Интерактивная карта систем и боёв EVE Online"></canvas>
+      <div class="map-tools" role="group" aria-label="Управление картой">
+        <button type="button" id="zoomIn" title="Приблизить" aria-label="Приблизить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button type="button" id="zoomOut" title="Отдалить" aria-label="Отдалить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+        <button type="button" id="zoomFit" title="Показать всю карту" aria-label="Показать всю карту"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg></button>
+      </div>
+      <div class="filter-badge" id="filterBadge" hidden></div>
+      <div class="map-state" id="mapState" role="status" aria-live="polite">Загрузка карты…</div>
+      <div class="legend" id="legend" aria-label="Обозначения на карте">
+        <span><i class="lg-dot lg-hot"></i>тепловые пятна потерь</span>
+        <span><i class="lg-dot lg-gang"></i>путь ганга →</span>
+        <span id="lgYou" hidden><i class="lg-dot lg-you"></i>ваша система</span>
+      </div>
+      <div class="tip" id="tip" role="status" aria-live="polite" hidden></div>
+      <div class="map-pop" id="mapPop" role="dialog" aria-modal="false" aria-label="Карточка события на карте" tabindex="-1" hidden></div>
+      <div class="sr-only" id="mapTableWrap"></div>
+    </section>
+    <aside class="sidebar">
+      <div class="side-head">
+        <div class="side-title"><span class="field-label">Лента боёв</span><span class="feed-count" id="feedCount">загрузка…</span></div>
+        <div class="side-head-actions">
+          <button type="button" class="filter-toggle" id="filterToggle" aria-expanded="false" aria-controls="filterPanel" title="Показать или скрыть фильтры">
+            <span>Фильтры</span><b id="filterCount" hidden>0</b>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <button type="button" class="help-btn" id="helpBtn" aria-expanded="false" aria-controls="helpBox" title="Как считаются бои и ганги" aria-label="Как считаются бои и ганги">?</button>
+        </div>
+      </div>
+      <div class="feed-error" id="feedError" hidden></div>
+      <div class="filter-panel" id="filterPanel" hidden>
+        <div class="stats">
+          <div class="stat"><b id="statFights">—</b><span id="statFightsLabel">крупных боёв</span></div>
+          <div class="stat"><b id="statGangs">—</b><span id="statGangsLabel">гангов рядом</span></div>
+          <div class="stat"><b id="statKills">—</b><span id="statKillsLabel">потерь / 30 мин</span></div>
+        </div>
+        <p class="summary" id="sum">Загружаю данные…</p>
+        <div class="help-box" id="helpBox" hidden></div>
+        <div class="search-block">
+          <label class="field-label" id="searchLabel" for="search">Точка отсчёта</label>
+          <div class="search-wrap">
+            <input id="search" type="search" role="combobox" placeholder="Система, например Jita" autocomplete="off" spellcheck="false" aria-expanded="false" aria-haspopup="listbox" aria-controls="suggest" aria-autocomplete="list" disabled>
+            <div id="suggest" class="suggest" role="listbox" aria-labelledby="searchLabel" hidden></div>
+          </div>
+          <div class="origin-chip" id="originChip" hidden></div>
+          <div class="adv-field radius-field">
+            <label for="radius">Не дальше <output id="radiusOut" for="radius">∞</output> прыжков</label>
+            <input id="radius" type="range" min="0" max="60" step="1" value="0" aria-label="Не дальше N прыжков от выбранной системы; 0 — вся карта" aria-describedby="radiusNote">
+          </div>
+          <p class="field-note" id="radiusNote" hidden>Выберите систему в «Точке отсчёта» — тогда радиус применится к ней. Сейчас показана вся карта.</p>
+        </div>
+        <div class="filters">
+          <div class="filter-row">
+            <span class="field-label">Тип</span>
+            <div class="seg" id="kindTabs" role="group" aria-label="Тип событий">
+              <button type="button" data-kind="all" aria-pressed="true">Всё</button>
+              <button type="button" data-kind="fight" aria-pressed="false">Бои</button>
+              <button type="button" data-kind="gang" aria-pressed="false">Ганги</button>
+            </div>
+          </div>
+          <div class="filter-row">
+            <span class="field-label">Секьюрити</span>
+            <div class="seg" id="secTabs" role="group" aria-label="Безопасность систем">
+              <button type="button" data-sec="all" aria-pressed="true" title="Любая безопасность">Везде</button>
+              <button type="button" data-sec="high" aria-pressed="false">Высокий</button>
+              <button type="button" data-sec="low" aria-pressed="false">Низкий</button>
+              <button type="button" data-sec="null" aria-pressed="false">Нулевой</button>
+            </div>
+          </div>
+          <div class="adv-grid">
+            <div class="adv-field">
+              <label for="fPilots">Мин. пилотов <output id="oPilots" for="fPilots">любое</output></label>
+              <input id="fPilots" type="range" min="0" max="60" step="1" value="0" aria-label="Минимум пилотов">
+            </div>
+            <div class="adv-field">
+              <label for="fKills">Мин. потерь <output id="oKills" for="fKills">любое</output></label>
+              <input id="fKills" type="range" min="0" max="50" step="1" value="0" aria-label="Минимум потерь">
+            </div>
+            <div class="adv-field">
+              <label for="fIsk">Мин. ущерб <output id="oIsk" for="fIsk">любой</output></label>
+              <input id="fIsk" type="range" min="0" max="4" step="1" value="0" aria-label="Минимальный ущерб">
+            </div>
+            <div class="adv-field">
+              <label for="fPeriod">Потери за <output id="oPeriod" for="fPeriod">30 мин</output></label>
+              <input id="fPeriod" type="range" min="0" max="4" step="1" value="1" aria-label="Период потерь">
+            </div>
+            <div class="adv-field">
+              <label for="fRegion">Регион</label>
+              <select id="fRegion" aria-label="Регион"><option value="">все</option></select>
+            </div>
+            <div class="adv-field">
+              <label for="fAlly">Альянс</label>
+              <input id="fAlly" type="search" placeholder="например DarkSide" autocomplete="off" spellcheck="false" aria-label="Фильтр по альянсу">
+            </div>
+          </div>
+          <label class="check-row" for="fDark"><input id="fDark" type="checkbox" checked><span>Исключать альянс DarkSide (99004804)</span></label>
+          <div class="filter-foot">
+            <span class="adv-count" id="fShown">Фильтры не заданы</span>
+            <div class="filter-actions">
+              <button type="button" class="ghost-btn" id="clearFilter" hidden>Сбросить всё</button>
+              <button type="button" class="ghost-btn filter-done" id="filterDone">Скрыть</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="list" id="list"></div>
+      <div class="side-foot">
+        <span>Данные zKillboard и CCP (ESI, SDE). Неофициальный фанатский проект.</span>
+        <span id="updated">обновлено —</span>
+      </div>
+    </aside>
+  </main>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
