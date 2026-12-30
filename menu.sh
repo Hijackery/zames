@@ -401,7 +401,7 @@ edit_deploy_setting() {
 show_settings_menu() {
     load_port
     local contact min_kills min_pilots gang_min gang_max fight_window keep backfill max_sessions exclude dotlan
-    local sso_id sso_secret redirect public_url domain server service web_config nginx_mode tls_cert tls_key
+    local sso_id sso_secret redirect public_url darkside domain server service web_config nginx_mode tls_cert tls_key
     local fw_min keep_h backfill_min
     contact="$(read_file_value "$ENV_FILE" CONTACT)"
     min_kills="$(read_file_value "$ENV_FILE" MIN_KILLS)"
@@ -418,6 +418,7 @@ show_settings_menu() {
     sso_secret="$(read_file_value "$ENV_FILE" EVE_CLIENT_SECRET)"
     redirect="$(read_file_value "$ENV_FILE" EVE_REDIRECT_URI)"
     public_url="$(read_file_value "$ENV_FILE" PUBLIC_URL)"
+    darkside="$(read_file_value "$ENV_FILE" DARKSIDE_PASSWORD)"
     domain="$(read_file_value "$CONF_FILE" ZAMES_DOMAIN)"
     server="$(read_file_value "$CONF_FILE" ZAMES_WEB_SERVER)"
     service="$(read_file_value "$CONF_FILE" ZAMES_WEB_SERVICE)"
@@ -432,7 +433,9 @@ show_settings_menu() {
     if [[ "$keep" =~ ^[0-9]+$ ]]; then keep_h="$((keep / 3600))"; fi
     if [[ "$backfill" =~ ^[0-9]+$ ]]; then backfill_min="$((backfill / 60))"; fi
     echo
-    echo "=== Настройки приложения ($ENV_FILE) ==="
+    echo "=== Настройки Zames ==="
+    echo
+    echo "-- Приложение и сбор данных --"
     echo " 1) Контакт R2Z2:             ${contact:-<не задан>}"
     echo " 2) Порт приложения:          ${PORT:-<не задан>}"
     echo " 3) Минимум потерь для боя:   $min_kills"
@@ -444,13 +447,15 @@ show_settings_menu() {
     echo " 9) Догрузка истории, минут:  $backfill_min"
     echo "10) Максимум сессий:          $max_sessions"
     echo "11) Исключённые альянсы:      ${exclude:-<нет>}"
+    echo
+    echo "-- Вход через EVE (SSO) --"
     echo "12) EVE Client ID (SSO):      ${sso_id:-<не задан>}"
     echo "13) EVE Client Secret (SSO):  $([ -n "$sso_secret" ] && echo '<задан, скрыт>' || echo '<не задан>')"
     echo "14) EVE Redirect URI:         ${redirect:-<не задан>}"
     echo "15) Public URL:               ${public_url:-<не задан>}"
     echo
-    echo "=== Веб-сервер ($CONF_FILE) ==="
-    echo "     Сейчас: $server"
+    echo "-- Веб-сервер --"
+    echo "     Текущий: $server"
     echo "16) Домен:                    ${domain:-<не задан>}"
     echo "17) Служба веб-сервера:       ${service:-<не задана>}"
     echo "18) Конфиг веб-сервера:       ${web_config:-<не задан>}"
@@ -462,9 +467,13 @@ show_settings_menu() {
     echo "20) TLS сертификат:           ${tls_cert:-<не задан>}"
     echo "21) TLS ключ:                 ${tls_key:-<не задан>}"
     echo "22) Обогащение Dotlan/ESI:    ${dotlan:-1} (1 — включено, 0 — выключено)"
-    echo " 0) Назад"
+    echo
+    echo "-- Доступ --"
+    echo "23) Пароль полного доступа:   $([ -n "$darkside" ] && echo '<задан, скрыт>' || echo '<не задан>')"
     echo
     echo "Сменить веб-сервер (caddy/nginx) целиком удобнее мастером: sudo zames wizard"
+    echo " 0) Назад"
+    echo
 }
 
 edit_settings() {
@@ -502,6 +511,7 @@ edit_settings() {
             20) edit_deploy_setting ZAMES_TLS_CERT "TLS сертификат (- очистить)" optional_path ;;
             21) edit_deploy_setting ZAMES_TLS_KEY "TLS ключ (- очистить)" optional_path ;;
             22) edit_env_setting DOTLAN_ENABLED "Обогащение Dotlan/ESI (1/0)" int 0 1 ;;
+            23) edit_env_setting DARKSIDE_PASSWORD "Пароль полного доступа DarkSide (- очистить)" secret ;;
             *) echo "Неверный выбор." ;;
         esac
     done
@@ -565,13 +575,13 @@ manage_guard() {
     local choice
     while true; do
         echo
-        echo "=== Защита site-блока (webguard) ==="
+        echo "=== Защита конфига веб-сервера (webguard) ==="
         echo "Таймер: $(systemctl is-active "$GUARD_TIMER" 2>/dev/null || echo unknown)"
-        echo "1) Запустить проверку/восстановление сейчас"
-        echo "2) Включить таймер (раз в минуту)"
-        echo "3) Отключить таймер"
-        echo "4) Показать последние логи webguard"
-        echo "5) Назад"
+        echo "  1) Запустить проверку/восстановление сейчас"
+        echo "  2) Включить таймер (раз в минуту)"
+        echo "  3) Отключить таймер"
+        echo "  4) Показать последние логи webguard"
+        echo "  0) Назад"
         IFS= read -r -p "Выбор: " choice || return 0
         case "$choice" in
             1)
@@ -599,47 +609,67 @@ manage_guard() {
             4)
                 journalctl -u "$GUARD_SERVICE" -n 40 --no-pager 2>&1 || true
                 ;;
-            5|"") return 0 ;;
+            0|q|Q|"") return 0 ;;
             *) echo "Неверный выбор." ;;
         esac
     done
 }
 
+menu_header() {
+    load_port
+    local active timer domain
+    active="$(systemctl is-active "$SERVICE" 2>/dev/null || true)"
+    timer="$(systemctl is-active "$GUARD_TIMER" 2>/dev/null || true)"
+    domain="$(read_file_value "$CONF_FILE" ZAMES_DOMAIN)"
+    echo
+    echo "=== Zames: меню управления ==="
+    echo "Служба: ${active:-unknown}  ·  Порт: ${PORT:-<не задан>}  ·  Таймер: ${timer:-unknown}"
+    echo "Домен:  ${domain:-<не задан>}"
+}
+
 menu_loop() {
     local choice
     while true; do
+        menu_header
         echo
-        echo "=== Zames: меню управления ==="
-        echo "1) Статус и healthcheck"
-        echo "2) Обновить из GitHub"
-        echo "3) Перезапустить приложение"
-        echo "4) Откатить на предыдущий коммит"
-        echo "5) Защита конфига веб-сервера (таймер)"
-        echo "6) Логи"
-        echo "7) Редактировать настройки (номерное меню)"
-        echo "8) Мастер установки (домен, веб-сервер, TLS)"
-        echo "9) Показать файлы настроек (секреты скрыты)"
-        echo "10) Выход"
+        echo "-- Мониторинг --"
+        echo "  1) Статус и healthcheck"
+        echo "  2) Логи (приложение и webguard)"
+        echo
+        echo "-- Обслуживание --"
+        echo "  3) Перезапустить приложение"
+        echo "  4) Обновить из GitHub"
+        echo "  5) Откатить на предыдущий коммит"
+        echo
+        echo "-- Настройка --"
+        echo "  6) Редактировать настройки"
+        echo "  7) Мастер установки (домен, веб-сервер, TLS)"
+        echo "  8) Показать файлы настроек (секреты скрыты)"
+        echo
+        echo "-- Безопасность --"
+        echo "  9) Защита конфига веб-сервера (таймер)"
+        echo
+        echo "  0) Выход"
         IFS= read -r -p "Выбор: " choice || break
         case "$choice" in
             1) show_status ;;
-            2)
+            2) show_logs ;;
+            3) restart_app || true ;;
+            4)
                 if ! bash "$APP_DIR/deploy.sh"; then
                     warn "обновление не удалось; проверьте вывод выше"
                 fi
                 ;;
-            3) restart_app || true ;;
-            4) rollback_app || true ;;
-            5) manage_guard ;;
-            6) show_logs ;;
-            7) edit_settings ;;
-            8)
+            5) rollback_app || true ;;
+            6) edit_settings ;;
+            7)
                 if ! bash "$APP_DIR/install.sh" --wizard; then
                     warn "мастер установки завершился с ошибкой; проверьте вывод выше"
                 fi
                 ;;
-            9) show_config ;;
-            10|q|Q|"") break ;;
+            8) show_config ;;
+            9) manage_guard ;;
+            0|q|Q|"") break ;;
             *) echo "Неверный выбор." ;;
         esac
     done
@@ -648,7 +678,7 @@ menu_loop() {
 usage() {
     cat <<'EOF'
 Использование:
-  sudo zames                 интерактивное номерное меню
+  sudo zames                 интерактивное меню (группы: мониторинг, обслуживание, настройка)
   sudo zames settings        редактировать настройки из /etc/zames
   sudo zames wizard          мастер установки (домен, веб-сервер, TLS)
   sudo zames status          статус и healthcheck
@@ -659,7 +689,9 @@ usage() {
   sudo zames logs            последние логи
   sudo zames config          настройки без секретов
 
-Настройки можно менять номерным меню (пункт 7), мастером (пункт 8)
+В интерактивном меню: 1–2 — мониторинг, 3–5 — обслуживание,
+6–8 — настройка, 9 — безопасность, 0 — выход.
+Настройки можно менять номерным меню (пункт 6), мастером (пункт 7)
 или параметрами install.sh без вопросов, например:
   sudo bash /opt/zames/install.sh --domain zames.example.com --contact me@example.com \
        --web-server caddy --web-service caddy

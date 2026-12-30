@@ -126,7 +126,7 @@ def fixture():
             [30004444, 100, 100, 0.5, "Perimeter", "The Forge"],
             [30000144, 200, 50, 0.6, "Iidoken", "The Forge"],
             [30000145, 250, 150, 0.7, "Aunenen", "The Forge"],
-            [30000001, 300, 200, -1.0, "J100001", "A821-A"],
+            [30000001, 300, 200, -1.0, "J100001", "A821-A", 1],
         ],
         "gates": [[30000142, 30004444], [30004444, 30000144]],
     }
@@ -165,34 +165,41 @@ def main():
             errors = []
 
             def setup_routes(page):
-                page.route("**/api/fights", lambda r: r.fulfill(
+                page.add_init_script("Object.defineProperty(navigator,'share',{configurable:true,value:undefined});")
+                page.context.route("**/api/fights", lambda r: r.fulfill(
                     status=200, content_type="application/json", body=json.dumps(fights)))
-                page.route("**/api/stream*", lambda r: r.fulfill(
+                page.context.route("**/api/stream*", lambda r: r.fulfill(
                     status=200, content_type="text/event-stream", body=": ok\n\n"))
-                page.route("**/api/stats*", lambda r: r.fulfill(
+                page.context.route("**/api/stats*", lambda r: r.fulfill(
                     status=200, content_type="application/json", body=json.dumps({
                         "hours": 6, "starts": [1767225600 + i * 3600 for i in range(6)],
                         "counts": [1, 0, 3, 2, 0, 4], "total": 10,
                         "top": [{"system_id": 30000142, "name": "Jita", "region": "The Forge", "sec": 0.95, "kills": 4}],
                         "region": "", "ally": ""})))
-                page.route("**/api/map", lambda r: r.fulfill(
+                page.context.route("**/api/map", lambda r: r.fulfill(
                     status=200, content_type="application/json", body=json.dumps(map_data)))
-                page.route("**/api/status", lambda r: r.fulfill(
+                page.context.route("**/api/status", lambda r: r.fulfill(
                     status=200, content_type="application/json", body=json.dumps(STATUS)))
                 def news_route(r):
                     url = r.request.url
                     title = "Test Patch Notes" if "patch-notes" in url else "Test EVE News"
                     r.fulfill(status=200, content_type="application/json",
-                              body=json.dumps({"items": [{"title": title,
-                                                          "link": "https://www.eveonline.com/news/view/test"}]}))
-                page.route("**/api/news*", news_route)
-                page.route("**/api/system-kills*", lambda r: r.fulfill(
+                               body=json.dumps({"items": [{"title": title,
+                                                           "link": "https://www.eveonline.com/news/view/test"}]}))
+                page.context.route("**/api/news*", news_route)
+                page.context.route("**/api/me", lambda r: r.fulfill(
+    status=200, content_type="application/json", body=json.dumps({
+        "sso": True, "logged_in": True, "full_access": True,
+        "character_id": 123, "name": "Pilot", "csrf": "csrftoken",
+        "system_id": 30000142, "system_name": "Jita", "sec": 0.9,
+        "region": "The Forge", "ship": {"type_id": 10, "name": "Rifter"}})))
+                page.context.route("**/api/system-kills*", lambda r: r.fulfill(
                     status=200, content_type="application/json",
                     body=json.dumps({"system": 30000142, "items": [{
                         "id": 123, "age": 120, "isk": 1200000000, "ship_id": 10, "ship": "Rifter",
                         "victim_alliance": "Alpha", "victim_corp": "Corp Alpha",
                         "attacker_count": 3, "url": "https://zkillboard.com/kill/123/"}]})))
-                page.route("**/images.evetech.net/**", lambda r: r.fulfill(
+                page.context.route("**/images.evetech.net/**", lambda r: r.fulfill(
                     status=200, content_type="image/png", body=PNG_1X1))
                 page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
                 page.on("pageerror", lambda e: errors.append(str(e)))
@@ -200,8 +207,20 @@ def main():
             ctx = browser.new_context(viewport={"width": 1440, "height": 900})
             page = ctx.new_page()
             setup_routes(page)
-            page.goto(base, wait_until="networkidle")
+            page.goto(base, wait_until="load")
             page.wait_for_selector("#list .card")
+            assert page.locator('[data-mode-link="main"]').inner_text() == "New Eden"
+            assert page.locator('[data-mode-link="wormhole"]').inner_text() == "Wormholes"
+            page.locator("#helpBtn").click()
+            page.locator("#tourStart").click()
+            count = int(page.locator("#tourCount").inner_text().split()[-1])
+            assert count >= 6
+            for step in range(1, count):
+                page.locator("#tourNext").click()
+                actual = page.locator("#tourCount").inner_text()
+                assert actual.casefold().startswith(f"шаг {step + 1} "), (step + 1, actual)
+            page.locator("#tourNext").click()
+            assert page.locator("#tourCard").count() == 0
             assert page.locator("#list .card").count() == 3, page.locator("#list .card").count()
             assert page.locator("#list .card.camp").count() == 1
             assert page.locator("#statCamps").text_content() == "1"
@@ -241,11 +260,22 @@ def main():
             card.click()
             page.wait_for_timeout(350)
             assert card.locator(".br-tab").count() == 4
-            assert card.locator(".br-sides .br-side-card").count() == 3
-            assert "стороны боя · 3" in card.inner_text().lower()
-            assert "эффективность" in card.inner_text().lower()
+            assert card.locator(".br-sides").count() == 0
+            assert card.locator(".card-stats").count() == 0
             assert card.locator(".br-bside").count() == 3
+            assert "Alpha" not in card.locator(".card-fc").inner_text()
+            assert "АЛЬЯНСЫ" not in card.locator(".card-detail").inner_text().upper()
             assert "флот в киллмейлах" in card.inner_text().lower()
+            with page.expect_popup() as popup_info:
+                card.locator('[data-br-open]').click()
+            popup = popup_info.value
+            popup.wait_for_load_state('load')
+            deadline = time.time() + 5
+            while time.time() < deadline and not popup.title().startswith('Battle report'):
+                page.wait_for_timeout(50)
+            assert popup.title().startswith('Battle report')
+            assert 'br=1' in popup.url
+            popup.close()
             card.locator('[data-br-tab="losses"]').click()
             assert "потеряно" in card.inner_text()
             card.locator('[data-br-tab="corps"]').click()
@@ -278,10 +308,6 @@ def main():
             page.wait_for_timeout(200)
             assert page.locator("#list .card.camp").count() == 1
             assert page.locator("#list").inner_text().find("J100001") < 0
-            page.locator("#fWorms").check()
-            page.wait_for_timeout(200)
-            assert "J100001" in page.locator("#list").inner_text()
-            page.locator("#fWorms").uncheck()
             page.locator("#fShip").select_option("Muninn")
             page.wait_for_timeout(200)
             assert page.locator("#mapTableWrap tbody tr").count() == 1
@@ -301,9 +327,8 @@ def main():
             page.locator("#presetList .preset-del").first.click()
             assert page.locator("#presetList .preset-apply").count() == 0
             page.locator("#clearFilter").click()
-            page.locator('[data-news-cat="patch-notes"]').click()
             page.wait_for_timeout(250)
-            assert "Test Patch Notes" in page.locator("#ticker").inner_text()
+            assert "Test EVE News" in page.locator("#ticker").inner_text()
             page.locator("#filterDone").click()
             page.locator('[data-feed-mode="history"]').click()
             page.wait_for_timeout(200)
@@ -318,6 +343,8 @@ def main():
             camp_text = camp_card.inner_text()
             assert "Pilot Alpha" in camp_text and "Victim One" in camp_text
             assert camp_card.locator(".camp-victim").count() == 3
+            assert camp_card.locator('.camp-pill[href*="zkillboard.com/alliance"]').count() == 0
+            assert "АЛЬЯНСЫ" not in camp_text.upper()
             assert camp_card.locator('a.camp-pill[href*="zkillboard.com/character/7"]').count() == 1
             assert camp_card.locator('a.camp-victim[href*="zkillboard.com/kill/555"]').count() == 1
             camp_card.locator(".card-meta").click()
@@ -389,8 +416,18 @@ def main():
             mpage.goto(base, wait_until="networkidle")
             mpage.wait_for_selector("#list .card")
             widths = mpage.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
-            assert widths[0] <= widths[1] + 1, widths
+            overflow = mpage.evaluate("""() => [...document.querySelectorAll('*')].map(e => ({tag:e.tagName,id:e.id,cls:String(e.className),left:e.getBoundingClientRect().left,right:e.getBoundingClientRect().right})).filter(e => e.right > innerWidth + 5).slice(0,20)""")
+            layout = mpage.evaluate("""() => ['html','body','.app','.topbar','.topbar-main','.ticker'].map(s => {const e=document.querySelector(s),c=getComputedStyle(e),r=e.getBoundingClientRect();return [s,r.width,c.width,c.display,c.flexDirection,c.flexWrap,c.minWidth,c.position]})""")
+            assert widths[0] <= widths[1] + 1, (widths, layout, overflow[:2])
             assert mpage.locator("#ticker").is_visible()
+            mpage.locator("#helpBtn").click()
+            mpage.locator("#tourStart").click()
+            tour_count = int(mpage.locator("#tourCount").inner_text().split()[-1])
+            for step in range(1, tour_count):
+                mpage.locator("#tourNext").click()
+                assert mpage.locator("#tourCount").text_content().casefold().startswith(f"шаг {step + 1} ")
+            mpage.locator("#tourNext").click()
+            assert mpage.locator("#tourCard").count() == 0
             mpage.locator("#filterToggle").click()
             assert mpage.locator("#filterPanel").is_visible()
             assert mpage.locator("#filterPanel").get_attribute("aria-modal") == "true"
@@ -414,6 +451,16 @@ def main():
             mpage.wait_for_timeout(300)
             assert mpage.locator("#list .card").first.locator(".br-tab").count() == 4
             assert mpage.locator("#list .card.camp").count() == 1
+            mpage.goto(base + "wormhole", wait_until="networkidle")
+            mpage.wait_for_selector("#whSearchPanel:not([hidden])")
+            panel = mpage.locator("#whSearchPanel")
+            assert panel.evaluate("el => !!el.closest('.sidebar')")
+            assert panel.evaluate("el => el.classList.contains('is-collapsed')")
+            assert not mpage.locator("#whSearchBody").is_visible()
+            mpage.locator("#whSearchToggle").click()
+            assert mpage.locator("#whSearchBody").is_visible()
+            widths = mpage.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
+            assert widths[0] <= widths[1] + 1, widths
             assert not merrors, merrors
             mobile.close()
             browser.close()

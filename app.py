@@ -78,6 +78,8 @@ MAX_KILLS_PER_SYSTEM = 20000
 STATE_COMPACT_EVERY = 20
 MAX_STATE_JOURNAL = 4 * 1024 * 1024
 _state_baseline = None
+FULL_ACCESS_FILE = os.path.join(os.path.dirname(STATE_FILE) or ".", "full_access.json")
+full_access_chars = {}
 
 EVE_CLIENT_ID = os.getenv("EVE_CLIENT_ID", "").strip()
 EVE_CLIENT_SECRET = os.getenv("EVE_CLIENT_SECRET", "").strip()
@@ -87,6 +89,10 @@ SSO_ENABLED = bool(EVE_CLIENT_ID and EVE_CLIENT_SECRET)
 SSO_SCOPES = "esi-location.read_location.v1 esi-location.read_ship_type.v1"
 SSO_FALLBACK = ("https://login.eveonline.com/v2/oauth/authorize",
                 "https://login.eveonline.com/v2/oauth/token")
+DARKSIDE_PASSWORD = os.getenv("DARKSIDE_PASSWORD", "").strip()
+DARKSIDE_MAX_FAILS = max(1, int(os.getenv("DARKSIDE_MAX_FAILS", 5)))
+DARKSIDE_FAIL_WINDOW = max(30, int(os.getenv("DARKSIDE_FAIL_WINDOW", 300)))
+MAX_BODY = max(1024, int(os.getenv("MAX_BODY", 64 * 1024)))
 sso_meta = {"urls": None, "ts": 0}
 sessions, auth_states = {}, {}
 types_cache = {}
@@ -110,6 +116,7 @@ co_attack, hostility = Counter(), Counter()
 state_dirty = threading.Event()
 save_lock = threading.Lock()
 rate_buckets, rate_lock = {}, threading.Lock()
+darkside_fails, darkside_lock = {}, threading.Lock()
 metrics_counts = {"requests": 0, "rate_limited": 0, "state_saved": 0, "state_failed": 0, "feed_errors": 0}
 
 
@@ -653,6 +660,63 @@ def _write_atomic(path, data, mode=0o600):
                 os.unlink(tmp)
         except OSError:
             pass
+
+
+def _pw_fingerprint(cid):
+    if not DARKSIDE_PASSWORD or not cid:
+        return ""
+    return hashlib.sha256(f"{DARKSIDE_PASSWORD}:{cid}".encode("utf-8")).hexdigest()[:32]
+
+
+def load_full_access():
+    global full_access_chars
+    try:
+        with open(FULL_ACCESS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        full_access_chars = {}
+        return
+    except Exception as e:
+        log_json("warn", "full_access.load_failed", error=type(e).__name__)
+        full_access_chars = {}
+        return
+    out = {}
+    chars = data.get("characters") if isinstance(data, dict) else None
+    if isinstance(chars, dict):
+        for k, v in chars.items():
+            try:
+                cid = int(k)
+            except Exception:
+                continue
+            if isinstance(v, str) and v and v == _pw_fingerprint(cid):
+                out[cid] = v
+    full_access_chars = out
+    if out:
+        log_json("info", "full_access.loaded", count=len(out))
+
+
+def save_full_access():
+    payload = {"version": 1, "characters": {str(cid): fp for cid, fp in full_access_chars.items()}}
+    try:
+        _write_atomic(FULL_ACCESS_FILE, json.dumps(payload, separators=(",", ":")).encode("utf-8"))
+    except Exception as e:
+        log_json("warn", "full_access.save_failed", error=type(e).__name__)
+
+
+def char_has_full_access(cid):
+    fp = _pw_fingerprint(cid)
+    return bool(fp) and full_access_chars.get(cid) == fp
+
+
+def grant_full_access(cid):
+    fp = _pw_fingerprint(cid)
+    if not fp:
+        return
+    with lock:
+        if full_access_chars.get(cid) == fp:
+            return
+        full_access_chars[cid] = fp
+    save_full_access()
 
 
 def _read_sha256(path):
@@ -1486,6 +1550,19 @@ def battle_sides(kills):
     return sorted(out, key=lambda x: (-x["isk_lost"], -x["kills_lost"], x["key"] or 0))
 
 
+def kill_series(kills, now, buckets=24):
+    """Каденция киллов по всему бою: ровные интервалы от первого килла до конца боя."""
+    ts = sorted(k["ts"] for k in kills if k.get("ts"))
+    if not ts:
+        return {"start": now, "end": now, "bucket": 60, "counts": [0] * buckets}
+    start, end = ts[0], max(now, ts[-1])
+    bucket = max(30.0, (end - start) / buckets)
+    counts = [0] * buckets
+    for t in ts:
+        counts[min(buckets - 1, int((t - start) / bucket))] += 1
+    return {"start": start, "end": end, "bucket": bucket, "counts": counts}
+
+
 def view(f):
     now, kills = f.get("ended", time.time()), list(f["kills"].values())
     bars = [0] * 15
@@ -1499,6 +1576,7 @@ def view(f):
             "sec": s.get("sec"), "region": s.get("region", ""), "kills": len(kills),
             "pilots": len(set().union(*(k["pilots"] for k in kills))),
             "isk": sum(k["isk"] for k in kills), "bars": bars,
+            "series": kill_series(kills, now),
             "minutes": int((now - min(k["ts"] for k in kills)) // 60),
             "trend": sum(bars[10:]) - sum(bars[5:10]),
             "alliances": [{"id": a, "name": names.get(a, "…")} for a, _ in top],
@@ -1795,9 +1873,8 @@ def load_map():
                 info = {"name": y["name"]["en"], "sec": y["securityStatus"],
                         "region": regions.get(y["regionID"], "")}
                 local[sid] = info
-                if sid < 31000000:
-                    p = y.get("position2D") or {"x": y["position"]["x"], "y": y["position"]["z"]}
-                    rows.append([sid, p["x"], p["y"], round(info["sec"], 2), info["name"], info["region"]])
+                p = y.get("position2D") or {"x": y["position"]["x"], "y": y["position"]["z"]}
+                rows.append([sid, p["x"], p["y"], round(info["sec"], 2), info["name"], info["region"], 1 if sid >= 31000000 else 0])
             gates = set()
             for y in table("mapStargates"):
                 a, b = y["solarSystemID"], y["destination"]["solarSystemID"]
@@ -1863,11 +1940,12 @@ def new_session(tok):
         while len(sessions) >= MAX_SESSIONS:
             sessions.pop(next(iter(sessions)))
         sessions[sid] = {"character_id": cid, "name": name, "lock": threading.Lock(),
-                         "csrf": secrets.token_urlsafe(32),
-                         "access_token": tok["access_token"],
-                         "refresh_token": tok.get("refresh_token", ""),
-                         "expires_at": time.time() + int(tok.get("expires_in", 1199)),
-                         "loc": None, "loc_ts": 0, "ship": None, "ship_ts": 0}
+                          "csrf": secrets.token_urlsafe(32),
+                          "access_token": tok["access_token"],
+                          "refresh_token": tok.get("refresh_token", ""),
+                          "expires_at": time.time() + int(tok.get("expires_in", 1199)),
+                          "loc": None, "loc_ts": 0, "ship": None, "ship_ts": 0,
+                          "full": char_has_full_access(cid)}
     return sid
 
 
@@ -1934,8 +2012,9 @@ def session_user(sess):
     sysid = loc.get("solar_system_id")
     s = systems.get(sysid, {}) if sysid else {}
     return {"logged_in": True, "character_id": sess["character_id"], "name": sess["name"],
-            "csrf": sess.get("csrf", ""),
-            "system_id": sysid, "system_name": s.get("name"),
+             "csrf": sess.get("csrf", ""),
+             "full_access": bool(sess.get("full")),
+             "system_id": sysid, "system_name": s.get("name"),
             "sec": s.get("sec"), "region": s.get("region"),
             "station_id": loc.get("station_id"), "structure_id": loc.get("structure_id"),
             "ship": sess.get("ship"), "updated_at": sess.get("loc_ts")}
@@ -2022,6 +2101,37 @@ def rate_allow(ip, now=None):
         return False, (1.0 - tokens) / rate
 
 
+def darkside_retry_after(key, now=None):
+    """Сколько секунд ждать до следующей попытки пароля. 0 — можно пробовать."""
+    now = time.time() if now is None else now
+    with darkside_lock:
+        fails = [t for t in darkside_fails.get(key, ()) if now - t < DARKSIDE_FAIL_WINDOW]
+        if fails:
+            darkside_fails[key] = fails
+        else:
+            darkside_fails.pop(key, None)
+        if len(fails) >= DARKSIDE_MAX_FAILS:
+            return max(1, int(DARKSIDE_FAIL_WINDOW - (now - fails[0])) + 1)
+        return 0
+
+
+def darkside_fail(key, now=None):
+    now = time.time() if now is None else now
+    with darkside_lock:
+        if len(darkside_fails) > 5000:
+            for k, ts in list(darkside_fails.items()):
+                if not ts or now - ts[-1] > DARKSIDE_FAIL_WINDOW:
+                    darkside_fails.pop(k, None)
+        fails = [t for t in darkside_fails.get(key, ()) if now - t < DARKSIDE_FAIL_WINDOW]
+        fails.append(now)
+        darkside_fails[key] = fails
+
+
+def darkside_reset(key):
+    with darkside_lock:
+        darkside_fails.pop(key, None)
+
+
 class BoundedThreadingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 128
@@ -2086,6 +2196,31 @@ class Web(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
+    def send_static(self, full_path, ctype):
+        try:
+            with open(full_path, "rb") as fh:
+                raw = fh.read()
+        except OSError:
+            self.send(b"not found", "text/plain", 404)
+            return
+        etag = '"' + hashlib.md5(raw).hexdigest()[:20] + '"'
+        cache = "public, max-age=0, must-revalidate"
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", cache)
+            self.send_header("Vary", "Accept-Encoding")
+            self.security_headers()
+            self.end_headers()
+            return
+        body, enc = raw, None
+        if len(raw) > 1024 and "gzip" in (self.headers.get("Accept-Encoding") or "").lower():
+            body, enc = gzip.compress(raw, 5), "gzip"
+        headers = {"ETag": etag, "Cache-Control": cache, "Vary": "Accept-Encoding"}
+        if enc:
+            headers["Content-Encoding"] = enc
+        self.send(body, ctype, 200, headers)
+
     def redirect(self, loc, headers=None):
         self.send_response(302)
         self.send_header("Location", loc)
@@ -2110,6 +2245,11 @@ class Web(BaseHTTPRequestHandler):
 
     def cookie_token(self):
         return self.cookie("zames_session")
+
+    def current_session(self):
+        tok = self.cookie_token()
+        with lock:
+            return sessions.get(tok) if tok else None
 
     def secure_cookie(self):
         return (self.headers.get("X-Forwarded-Proto", "").lower() == "https"
@@ -2188,18 +2328,26 @@ class Web(BaseHTTPRequestHandler):
                       {"Retry-After": str(max(1, int(retry) + 1)), "Cache-Control": "no-store"})
             return
         ok = now - status["last_ok"] < 120
-        if path == "/":
+        PROTECTED = {"/api/fights", "/api/status", "/api/news", "/api/system-kills",
+                     "/api/stats", "/api/map", "/api/stream"}
+        if path in PROTECTED:
+            sess = self.current_session() or {}
+            if not sess:
+                self.send(b'{"error":"login required"}', "application/json", 401,
+                          {"Cache-Control": "no-store"})
+                return
+            if not sess.get("full"):
+                self.send(b'{"error":"full access required"}', "application/json", 403,
+                          {"Cache-Control": "no-store"})
+                return
+        if path in ("/", "/wormhole", "/wormhole/"):
             with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html"), "rb") as fh:
                 self.send(fh.read(), "text/html", 200, {"Cache-Control": "no-cache"})
             return
         if path in ("/app.css", "/app.js"):
             name = path[1:]
-            try:
-                with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), "rb") as fh:
-                    self.send(fh.read(), "text/css" if name.endswith(".css") else "application/javascript",
-                              200, {"Cache-Control": "no-cache"})
-            except OSError:
-                self.send(b"not found", "text/plain", 404)
+            self.send_static(os.path.join(os.path.dirname(os.path.abspath(__file__)), name),
+                             "text/css" if name.endswith(".css") else "application/javascript")
             return
         if path == "/favicon.ico":
             self.send(b"", "image/x-icon", 204)
@@ -2367,6 +2515,69 @@ class Web(BaseHTTPRequestHandler):
             self.send(b"too many requests", "text/plain", 429,
                       {"Retry-After": str(max(1, int(retry) + 1)), "Cache-Control": "no-store"})
             return
+        try:
+            body_len = int(self.headers.get("Content-Length", "0") or 0)
+        except ValueError:
+            body_len = 0
+        if body_len > MAX_BODY:
+            self.close_connection = True
+            self.send(b'{"error":"payload too large"}', "application/json", 413,
+                      {"Cache-Control": "no-store", "Connection": "close"})
+            return
+        if path == "/auth/darksides":
+            tok = self.cookie_token()
+            with lock:
+                sess = sessions.get(tok) if tok else None
+            if not sess:
+                self.send(b'{"error":"login required"}', "application/json", 401,
+                          {"Cache-Control": "no-store"})
+                return
+            dkey = tok or ip
+            wait = darkside_retry_after(dkey, now)
+            if wait:
+                audit("auth.darksides_locked", character_id=sess.get("character_id"), ip=ip)
+                self.send(json.dumps({"error": "слишком много попыток, повторите позже"}).encode(),
+                          "application/json", 429,
+                          {"Retry-After": str(wait), "Cache-Control": "no-store"})
+                return
+            sess_lock = sess.setdefault("lock", threading.Lock())
+            with sess_lock:
+                supplied_csrf = self.headers.get("X-CSRF-Token") or ""
+                expected_csrf = sess.get("csrf", "")
+                if not supplied_csrf or not expected_csrf or not secrets.compare_digest(supplied_csrf, expected_csrf):
+                    audit("auth.csrf_failed", ip=ip)
+                    self.send(b'{"error":"csrf token mismatch"}', "application/json", 403,
+                              {"Cache-Control": "no-store"})
+                    return
+                length = int(self.headers.get("Content-Length", "0") or 0)
+                raw = self.rfile.read(length) if length > 0 else b""
+                password = ""
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                    password = str(data.get("password", ""))
+                except Exception:
+                    try:
+                        qs = parse_qs(raw.decode("utf-8"))
+                        password = (qs.get("password", [""])[0] or "")
+                    except Exception:
+                        password = ""
+                if not DARKSIDE_PASSWORD:
+                    self.send(b'{"error":"darkside password not configured"}', "application/json", 503,
+                              {"Cache-Control": "no-store"})
+                    return
+                if not secrets.compare_digest(password, DARKSIDE_PASSWORD):
+                    darkside_fail(dkey, now)
+                    audit("auth.darksides_failed", character_id=sess.get("character_id"), ip=ip)
+                    self.send(b'{"error":"invalid password"}', "application/json", 401,
+                              {"Cache-Control": "no-store"})
+                    return
+                darkside_reset(dkey)
+                sess["full"] = True
+                grant_full_access(sess.get("character_id"))
+                audit("auth.darksides_ok", character_id=sess.get("character_id"), ip=ip)
+                self.send(json.dumps({"ok": True, "full_access": True}).encode(), "application/json", 200,
+                          {"Cache-Control": "no-store"})
+                return
         if path != "/auth/logout":
             self.send(b"not found", "text/plain", 404)
             return
@@ -2393,6 +2604,7 @@ class Web(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     load_state()
+    load_full_access()
     targets = [load_map, follow, analyze, market_loop]
     if DOTLAN_ENABLED:
         targets.append(enrich_loop)

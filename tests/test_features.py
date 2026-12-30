@@ -164,7 +164,8 @@ class PersistenceTests(Base):
         app.names = {1: "Alpha", 2: "Bravo"}
         app.status["seq"] = 4242
         self.assertTrue(app.save_state())
-        self.assertEqual(oct(os.stat(app.STATE_FILE).st_mode & 0o777), "0o600")
+        if os.name != "nt":
+            self.assertEqual(oct(os.stat(app.STATE_FILE).st_mode & 0o777), "0o600")
         app.recent, app.ended, app.names = {}, [], {}
         app.co_attack.clear()
         app.status["seq"] = 0
@@ -289,6 +290,23 @@ class SecurityTests(Base):
         self.assertEqual(r2.status, 429)
         self.assertTrue(r2.getheader("Retry-After"))
         c.close()
+
+    def test_wormhole_route_serves_index(self):
+        srv = app.BoundedThreadingHTTPServer(("127.0.0.1", 0), app.Web)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+        try:
+            for path in ("/wormhole", "/wormhole/"):
+                c.request("GET", path)
+                r = c.getresponse()
+                body = r.read()
+                self.assertEqual(r.status, 200)
+                self.assertIn("Wormholes", body.decode("utf-8"))
+                c.close()
+                c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+        finally:
+            c.close()
 
 
 class AllianceProfileTests(Base):
@@ -448,15 +466,18 @@ class SystemKillsTests(Base):
         app.RATE_LIMIT_PER_MIN, app.RATE_BURST = 600, 100
         app.rate_buckets.clear()
         app.recent = {1: {5: full_kill(5, 1, 10, {2: [11]}, ts=time.time() - 60)}}
+        app.sessions.clear()
+        app.sessions["tok"] = {"character_id": 1, "name": "P", "csrf": "c", "lock": threading.Lock(), "full": True}
+        self.addCleanup(app.sessions.clear)
         srv = app.BoundedThreadingHTTPServer(("127.0.0.1", 0), app.Web)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
         c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
-        c.request("GET", "/api/system-kills?system=1")
+        c.request("GET", "/api/system-kills?system=1", headers={"Cookie": "zames_session=tok"})
         r = c.getresponse(); body = json.loads(r.read())
         self.assertEqual(r.status, 200)
         self.assertEqual(body["items"][0]["id"], 5)
-        c.request("GET", "/api/system-kills?system=bad")
+        c.request("GET", "/api/system-kills?system=bad", headers={"Cookie": "zames_session=tok"})
         r = c.getresponse(); r.read()
         self.assertEqual(r.status, 400)
         c.close()
@@ -750,9 +771,10 @@ class EveStatusTests(unittest.TestCase):
         srv = app.BoundedThreadingHTTPServer(("127.0.0.1", 0), app.Web)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
+        app.sessions["tok"] = {"character_id": 1, "name": "P", "csrf": "c", "lock": threading.Lock(), "full": True}
         c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
         with mock.patch.object(app, "eve_status", return_value=payload):
-            c.request("GET", "/api/status")
+            c.request("GET", "/api/status", headers={"Cookie": "zames_session=tok"})
             r = c.getresponse()
             body = json.loads(r.read())
         self.assertEqual(r.status, 200)
@@ -937,19 +959,20 @@ class NewLayerTests(Base):
         srv = app.BoundedThreadingHTTPServer(("127.0.0.1", 0), app.Web)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
+        app.sessions["tok"] = {"character_id": 1, "name": "P", "csrf": "c", "lock": threading.Lock(), "full": True}
         c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
-        c.request("GET", "/api/stats")
+        c.request("GET", "/api/stats", headers={"Cookie": "zames_session=tok"})
         r = c.getresponse(); body = json.loads(r.read())
         self.assertEqual(r.status, 200)
         self.assertEqual(body["hours"], 6)
         self.assertEqual(body["total"], 1)
-        c.request("HEAD", "/api/stream")
+        c.request("HEAD", "/api/stream", headers={"Cookie": "zames_session=tok"})
         r = c.getresponse(); r.read()
         self.assertEqual(r.status, 200)
         self.assertIn("text/event-stream", r.getheader("Content-Type") or "")
         c.close()
         c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
-        c.request("GET", "/api/stream")
+        c.request("GET", "/api/stream", headers={"Cookie": "zames_session=tok"})
         r = c.getresponse()
         self.assertEqual(r.status, 200)
         self.assertIn("text/event-stream", r.getheader("Content-Type") or "")
@@ -958,6 +981,135 @@ class NewLayerTests(Base):
             line = r.fp.readline()
         self.assertTrue(line.startswith(b"data:"), line)
         self.assertEqual(json.loads(line[5:].strip())["ts"], 123.0)
+        c.close()
+
+
+class AccessGateTests(unittest.TestCase):
+    def setUp(self):
+        self._save = (app.DARKSIDE_PASSWORD, app.DARKSIDE_MAX_FAILS, app.MAX_BODY,
+                      app.RATE_LIMIT_PER_MIN, app.RATE_BURST,
+                      app.FULL_ACCESS_FILE, app.full_access_chars)
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        app.FULL_ACCESS_FILE = os.path.join(self._tmp.name, "full_access.json")
+        app.full_access_chars = {}
+        app.RATE_LIMIT_PER_MIN, app.RATE_BURST = 600, 100
+        app.rate_buckets.clear()
+        app.darkside_fails.clear()
+        app.sessions.clear()
+
+    def tearDown(self):
+        (app.DARKSIDE_PASSWORD, app.DARKSIDE_MAX_FAILS, app.MAX_BODY,
+         app.RATE_LIMIT_PER_MIN, app.RATE_BURST,
+         app.FULL_ACCESS_FILE, app.full_access_chars) = self._save
+        app.darkside_fails.clear()
+        app.sessions.clear()
+
+    def _conn(self):
+        srv = app.BoundedThreadingHTTPServer(("127.0.0.1", 0), app.Web)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
+        return http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+
+    def _session(self, full=False):
+        app.sessions["tok"] = {"character_id": 1, "name": "P", "csrf": "c",
+                               "lock": threading.Lock(), "full": full}
+
+    def test_stats_requires_full_access(self):
+        self._session(full=False)
+        c = self._conn()
+        c.request("GET", "/api/stats", headers={"Cookie": "zames_session=tok"})
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 403)
+        app.sessions["tok"]["full"] = True
+        c.request("GET", "/api/stats", headers={"Cookie": "zames_session=tok"})
+        r = c.getresponse(); body = json.loads(r.read())
+        self.assertEqual(r.status, 200)
+        self.assertEqual(body["hours"], 6)
+        c.close()
+
+    def test_darkside_password_lockout(self):
+        app.DARKSIDE_PASSWORD = "s3cret"
+        app.DARKSIDE_MAX_FAILS = 3
+        self._session()
+        c = self._conn()
+        headers = {"Cookie": "zames_session=tok", "X-CSRF-Token": "c",
+                   "Content-Type": "application/json"}
+        for i in range(3):
+            c.request("POST", "/auth/darksides", body=json.dumps({"password": "nope"}), headers=headers)
+            r = c.getresponse(); r.read()
+            self.assertEqual(r.status, 401, i)
+        c.request("POST", "/auth/darksides", body=json.dumps({"password": "s3cret"}), headers=headers)
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 429)
+        self.assertTrue(r.getheader("Retry-After"))
+        self.assertFalse(app.sessions["tok"].get("full"))
+        c.close()
+
+    def test_darkside_password_success_unlocks(self):
+        app.DARKSIDE_PASSWORD = "s3cret"
+        app.DARKSIDE_MAX_FAILS = 3
+        self._session()
+        c = self._conn()
+        headers = {"Cookie": "zames_session=tok", "X-CSRF-Token": "c",
+                   "Content-Type": "application/json"}
+        c.request("POST", "/auth/darksides", body=json.dumps({"password": "s3cret"}), headers=headers)
+        r = c.getresponse(); body = json.loads(r.read())
+        self.assertEqual(r.status, 200)
+        self.assertTrue(body["full_access"])
+        self.assertTrue(app.sessions["tok"]["full"])
+        c.close()
+
+    def test_full_access_persists_per_character(self):
+        app.DARKSIDE_PASSWORD = "s3cret"
+        self._session()
+        c = self._conn()
+        headers = {"Cookie": "zames_session=tok", "X-CSRF-Token": "c",
+                   "Content-Type": "application/json"}
+        c.request("POST", "/auth/darksides", body=json.dumps({"password": "s3cret"}), headers=headers)
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 200)
+        c.close()
+        # новая сессия того же персонажа получает доступ без повторного пароля
+        app.sessions.clear()
+        app.load_full_access()
+        with mock.patch.object(app, "jwt_claims", return_value={"sub": "CHARACTER:EVE:1", "name": "P"}):
+            sid = app.new_session({"access_token": "t", "expires_in": 1199})
+        self.assertTrue(app.sessions[sid]["full"])
+        # другой персонаж доступа не получает
+        with mock.patch.object(app, "jwt_claims", return_value={"sub": "CHARACTER:EVE:2", "name": "Q"}):
+            sid2 = app.new_session({"access_token": "t", "expires_in": 1199})
+        self.assertFalse(app.sessions[sid2]["full"])
+        # смена пароля отзывает сохранённый доступ
+        app.DARKSIDE_PASSWORD = "another"
+        app.load_full_access()
+        self.assertEqual(app.full_access_chars, {})
+
+    def test_post_body_limit(self):
+        app.MAX_BODY = 1024
+        app.DARKSIDE_PASSWORD = "s3cret"
+        self._session()
+        c = self._conn()
+        big = b"x" * 4096
+        c.request("POST", "/auth/darksides", body=big,
+                  headers={"Cookie": "zames_session=tok", "X-CSRF-Token": "c",
+                           "Content-Type": "application/json"})
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 413)
+        c.close()
+
+    def test_static_assets_etag_and_gzip(self):
+        c = self._conn()
+        c.request("GET", "/app.js", headers={"Accept-Encoding": "gzip"})
+        r = c.getresponse(); body = r.read()
+        etag = r.getheader("ETag")
+        self.assertEqual(r.status, 200)
+        self.assertEqual(r.getheader("Content-Encoding"), "gzip")
+        self.assertTrue(etag)
+        self.assertGreater(len(gzip.decompress(body)), len(body))
+        c.request("GET", "/app.js", headers={"Accept-Encoding": "gzip", "If-None-Match": etag})
+        r2 = c.getresponse(); r2.read()
+        self.assertEqual(r2.status, 304)
         c.close()
 
 
@@ -970,34 +1122,39 @@ class StaticUiContractTests(unittest.TestCase):
         for needle in ('id="fDark"', "99004804", 'href="app.css"', 'src="app.js"',
                        "DarkSide", "mapTableWrap", 'tabindex="-1"',
                        'id="filterPanel"', 'id="filterScrim"',
-                       'id="ticker"', 'id="tickerGroupClone" aria-hidden="true" inert',
-                       'id="fWorms"', 'id="fShip"', 'id="presetList"', 'data-feed-mode="history"',
-                       'data-news-cat="patch-notes"', 'id="toast"', 'role="tablist"',
+'id="ticker"', 'id="tickerGroupClone" aria-hidden="true" inert',
+                       'id="fShip"', 'id="presetList"', 'data-feed-mode="history"',
+                       'id="toast"', 'role="tablist"',
                        'id="fCamps"', 'id="statCamps"', 'id="statusPop"', 'aria-controls="statusPop"',
-                       'id="fCorp"', 'id="statsChart"', 'id="calmBtn"', 'id="toMap"', 'id="useMe"',
+                       'id="fCorp"', 'id="statsChart"', 'id="statsLocked"', 'id="statsUnlock"',
+                       'id="calmBtn"', 'id="toMap"', 'id="useMe"',
                        'id="mapFull"', 'title="Карта на весь экран"', 'id="mapFilter"',
-                       'id="brandHome" href="/"', 'id="tickerCats"', 'data-ticker-cat="market"',
-                       'data-layer="camps"', 'data-layer="worms"', 'data-layer="dark"',
+                       'id="brandHome" href="/"',
                        'id="fCapital"', 'id="capNote"', 'class="filter-fold" open',
                        'id="helpModal"', 'id="helpBackdrop"', 'id="helpClose"',
+                       'id="whSearch"', 'id="whTimeline"', 'id="whBanner"',
+                       'id="legendToggle"', 'id="legendBody"',
+                       'class="mode-switch"', 'class="wh-search is-collapsed"', 'class="wh-banner"',
                        'class="ship-filter-row"', 'class="filter-block-title"',
-                       "Исключать альянс DarkSide"):
+                       "Скрыть события альянса DarkSide"):
             self.assertIn(needle, html)
         for needle in ("function battleReport", "function mapPopContent",
                        "q.set('nd','1')", "battle_sides", "history.replaceState",
                        "data-br-tab", "Корпорации", "renderMapTable",
-                       "alliance_profiles", "br-est", "logoutBtn",
+                       "alliance_profiles", "br-est", "logoutBtn", "access-badge", "statsUnlock",
                        "X-CSRF-Token", "setReportTab", "api/news", "renderTicker",
-                       "loadNews", "syncTopbarHeight", "setInterval(loadNews",
+                       "loadNews", "syncTopbarHeight", "full_access) loadNews()",
                        "syncFilterA11y", "aria-modal", "function applyPreset",
                        "function renderShipOptions", "function shortestPath",
                        "function shareSystem", "function loadPopupKills",
                        "function cardEnded", "isWormholeSystem", "function inFeed",
-                       "showWorms", "NEWS_CATS", "api/news?category=", "api/system-kills",
+                       "NEWS_CATS", "api/news?category=", "api/system-kills",
                        "data-share-system", "br-ana-row", "analytics",
-                       "function focusFeedSystem", "function filterSummaryText",
-                       "function cardSideChips", "br-side-card", "br-sides-grid",
-                       "animationDuration", "function gangPath", "trail_meta",
+                        "data-br-open", "function openBattleReportTab", "battleReportUrl",
+"function focusFeedSystem", "function filterSummaryText",
+                        "function cardSideChips", "wormholeMode", "syncModeUi",
+                        "whTimelineItemHtml", "TOUR_STEPS", "tourCard",
+                        "animationDuration", "function gangPath", "trail_meta",
                        "по вратам", "performance.now()/34", "function campCompositionHtml",
                        "function loadStatus", "api/status", "function renderStatus",
                        "showCamps", "fCamps", "eventKind", "Статус EVE Online",
@@ -1029,10 +1186,12 @@ class StaticUiContractTests(unittest.TestCase):
                        ".stats-bars", ".map-toggles", ".bar-stack", ".to-map", "html.calm",
                        ".card-fc", ".fc-pill", ".fc-jumps", ".fc-eff", ".fc-route", ".fc-danger",
                        ".map-stage:fullscreen", ".is-fullscreen", ".map-tools .map-filter",
-                       ".ticker-cats", "a.brand-mark:hover",
+                       "a.brand-mark:hover",
                        ".help-modal", ".help-backdrop", ".help-body", ".cap-toggle", ".cap-note",
                        ".ship-filter-row", ".card-tag", ".tag-fight", ".tag-gang", ".tag-done",
-                       ".fc-caps", ".filter-block", ".filter-fold", ".fold-note"):
+                       ".fc-caps", ".filter-block", ".filter-fold", ".fold-note",
+                        ".mode-switch", ".wh-banner", ".wh-search", ".wh-item",
+                        ".wh-timeline", ".tour-card", ".tour-overlay", ".legend-head"):
             self.assertIn(needle, css)
         app_py = (root / "app.py").read_text(encoding="utf-8")
         self.assertIn("def parse_eve_news", app_py)
@@ -1059,7 +1218,8 @@ class StaticUiContractTests(unittest.TestCase):
         self.assertIn('"capitals":', app_py)
         self.assertIn("def system_kills", app_py)
         self.assertIn('path == "/api/system-kills"', app_py)
-        self.assertEqual(js.count("function battleReport"), 1)
+        self.assertIn('"/wormhole"', app_py)
+        self.assertEqual(js.count("function battleReport("), 1)
         self.assertEqual(js.count("function load()"), 1)
         index_all = html + "\n" + js + "\n" + css
         self.assertNotIn('style="', index_all)
