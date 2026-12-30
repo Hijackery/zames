@@ -1,5 +1,5 @@
 """Замес: веб-страница о крупных боях в EVE Online. Только stdlib."""
-import base64, gzip, hashlib, html as html_lib, ipaddress, json, math, os, re, secrets, signal, threading, time, urllib.error, urllib.request
+import base64, gzip, hashlib, html as html_lib, ipaddress, json, math, os, re, secrets, signal, threading, time, urllib.error, urllib.request, xml.etree.ElementTree as ET
 from collections import Counter
 from datetime import datetime, timezone
 from http.cookies import SimpleCookie
@@ -18,6 +18,14 @@ MIN_KILLS = int(os.getenv("MIN_KILLS", 10))
 MIN_PILOTS = int(os.getenv("MIN_PILOTS", 20))
 GANG_MIN = int(os.getenv("GANG_MIN", 3))
 GANG_MAX = int(os.getenv("GANG_MAX", 40))
+GANG_DETOUR_SEC = int(os.getenv("GANG_DETOUR_SEC", 180))
+CAMP_WINDOW = int(os.getenv("CAMP_WINDOW", 10 * 60))
+CAMP_MIN_KILLS = int(os.getenv("CAMP_MIN_KILLS", 2))
+CAMP_MIN_COMMON = int(os.getenv("CAMP_MIN_COMMON", 2))
+CAMP_MAX = int(os.getenv("CAMP_MAX", GANG_MAX))
+EVE_STATUS_SUMMARY = "https://status.eveonline.com/api/v2/summary.json"
+EVE_STATUS_PAGE = "https://status.eveonline.com/"
+STATUS_TTL = int(os.getenv("EVE_STATUS_TTL", 60))
 HEAT_KEEP = int(os.getenv("HEAT_KEEP", 30 * 60))
 HEAT_PERIODS = (15, 30, 60, 180, 360)
 KEEP = max(KEEP, max(HEAT_PERIODS) * 60)
@@ -26,7 +34,15 @@ HOST = os.getenv("HOST", "0.0.0.0")
 PORT = int(os.getenv("PORT", 8080))
 STARTED_AT = time.time()
 DOTLAN = "https://evemaps.dotlan.net"
+EVE_NEWS = "https://www.eveonline.com/rss"
+NEWS_FEEDS = {
+    "news": ("https://www.eveonline.com/rss", "Новости"),
+    "patch-notes": ("https://www.eveonline.com/rss/patch-notes", "Патчноуты"),
+    "community": ("https://www.eveonline.com/rss/community", "Сообщество"),
+}
+NEWS_DEFAULT = "news"
 ALLIANCE_TTL = 6 * 3600
+NEWS_TTL = 30 * 60
 DOTLAN_ENABLED = os.getenv("DOTLAN_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off")
 MAX_SESSIONS = int(os.getenv("MAX_SESSIONS", 500))
 MAX_AUTH_STATES = 1000
@@ -57,6 +73,9 @@ SSO_FALLBACK = ("https://login.eveonline.com/v2/oauth/authorize",
 sso_meta = {"urls": None, "ts": 0}
 sessions, auth_states = {}, {}
 types_cache = {}
+news_cache = {cat: {"ts": 0, "tried": 0, "items": []} for cat in NEWS_FEEDS}
+status_cache = {"ts": 0, "tried": 0, "data": None}
+pilot_names = {}
 blob_salt = secrets.token_hex(8)
 
 map_gz = None
@@ -140,6 +159,163 @@ def parse_dotlan_overview(raw):
             "members": int(members) if members and members.isdigit() else None,
             "corporation_count": int(corp_count) if corp_count and corp_count.isdigit() else None,
             "path": path_m.group(1) if path_m else None}
+
+
+def parse_eve_news(raw, limit=6, source=None):
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        return []
+    out = []
+    for item in root.findall(".//item"):
+        title = " ".join((item.findtext("title") or "").split())
+        link = (item.findtext("link") or "").strip()
+        date = " ".join((item.findtext("pubDate") or "").split())
+        category = " ".join((item.findtext("category") or "").split())
+        if not title or not link.startswith("https://www.eveonline.com/") and not link.startswith("https://eveonline.com/"):
+            continue
+        out.append({"title": title[:240], "link": link, "date": date[:64],
+                    "category": (source or category)[:48]})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def news_categories():
+    return [{"id": cat, "label": label} for cat, (_, label) in NEWS_FEEDS.items()]
+
+
+def eve_news(category=NEWS_DEFAULT):
+    if category not in NEWS_FEEDS:
+        category = NEWS_DEFAULT
+    now = time.time()
+    with lock:
+        c = dict(news_cache[category])
+    if c["items"] and now - c["ts"] < NEWS_TTL:
+        return c["items"]
+    if now - c["tried"] < 60:
+        return c["items"]
+    with lock:
+        news_cache[category]["tried"] = now
+    try:
+        url, label = NEWS_FEEDS[category]
+        raw, _ = fetch_text(url, timeout=8, limit=1_500_000)
+        items = parse_eve_news(raw, 6, source=category)
+        if items:
+            with lock:
+                news_cache[category].update(ts=now, items=items)
+            return items
+        log_json("warn", "news.empty", category=category)
+    except Exception as e:
+        log_json("warn", "news.fetch_failed", category=category, error=type(e).__name__)
+    return c["items"]
+
+
+def _status_empty(now, description):
+    return {"ok": False, "source": "status.eveonline.com", "url": EVE_STATUS_PAGE,
+            "indicator": "unknown", "description": description, "tranquility": None,
+            "components": [], "incidents": [], "scheduled_maintenances": [],
+            "fetched_at": int(now)}
+
+
+def parse_eve_status(data, now=None):
+    now = time.time() if now is None else now
+    data = data if isinstance(data, dict) else {}
+    page = data.get("page") if isinstance(data.get("page"), dict) else {}
+    st = data.get("status") if isinstance(data.get("status"), dict) else {}
+    raw_comps = data.get("components") if isinstance(data.get("components"), list) else []
+
+    def cut(v, n):
+        return str(v or "")[:n]
+
+    names_by_id = {c["id"]: c["name"] for c in raw_comps
+                   if isinstance(c, dict) and isinstance(c.get("id"), str)
+                   and isinstance(c.get("name"), str)}
+    components = []
+    for c in raw_comps:
+        if not isinstance(c, dict) or not isinstance(c.get("name"), str):
+            continue
+        components.append({
+            "id": cut(c.get("id"), 80),
+            "name": c["name"][:120],
+            "status": cut(c.get("status"), 40) or "unknown",
+            "group": cut(names_by_id.get(c.get("group_id")), 120),
+            "is_group": bool(c.get("group")),
+            "updated_at": cut(c.get("updated_at"), 64),
+            "description": cut(c.get("description"), 240),
+        })
+    tranquility = next((c for c in components if c["name"].lower() == "tranquility"), None)
+    if not tranquility:
+        tranquility = next((c for c in components if c["name"].lower() == "game server"), None)
+
+    def items(key, fields):
+        raw = data.get(key) if isinstance(data.get(key), list) else []
+        return [{f: cut(x.get(f), n) for f, n in fields}
+                for x in raw[:6] if isinstance(x, dict)]
+
+    return {
+        "ok": True, "source": "status.eveonline.com", "url": EVE_STATUS_PAGE,
+        "indicator": cut(st.get("indicator"), 40) or "unknown",
+        "description": cut(st.get("description"), 200),
+        "updated_at": cut(page.get("updated_at"), 64),
+        "tranquility": tranquility,
+        "components": components,
+        "incidents": items("incidents", (("name", 200), ("status", 40), ("impact", 40),
+                                        ("shortlink", 300), ("updated_at", 64))),
+        "scheduled_maintenances": items("scheduled_maintenances", (
+            ("name", 200), ("status", 40), ("impact", 40), ("shortlink", 300),
+            ("scheduled_for", 64), ("scheduled_until", 64))),
+        "fetched_at": int(now),
+    }
+
+
+def eve_status():
+    now = time.time()
+    with lock:
+        cached = status_cache["data"]
+        if cached and now - status_cache["ts"] < STATUS_TTL:
+            return cached
+        if now - status_cache["tried"] < 10:
+            return cached or _status_empty(now, "Статус EVE Online загружается")
+        status_cache["tried"] = now
+    try:
+        raw, _ = fetch_text(EVE_STATUS_SUMMARY, timeout=8, limit=500_000)
+        parsed = parse_eve_status(json.loads(raw), now)
+        with lock:
+            status_cache.update(ts=now, data=parsed)
+        return parsed
+    except Exception as e:
+        log_json("warn", "eve_status.failed", error=type(e).__name__)
+    with lock:
+        cached = status_cache["data"]
+    if cached:
+        return {**cached, "ok": False, "stale": True,
+                "description": "status.eveonline.com временно недоступен — показаны последние данные"}
+    return _status_empty(now, "Статус EVE Online временно недоступен")
+
+
+def system_kills(sid, limit=30):
+    now = time.time()
+    with lock:
+        bucket = list((recent.get(sid) or {}).values())
+        rows = []
+        for k in sorted(bucket, key=lambda x: (-x.get("ts", 0), -x.get("id", 0)))[:limit]:
+            ship_id = k.get("vship")
+            ally_id = k.get("v_ally")
+            corp_id = k.get("v_corp")
+            rows.append({
+                "id": k.get("id"), "ts": k.get("ts", 0),
+                "age": max(0, int(now - k.get("ts", now))),
+                "isk": k.get("isk", 0),
+                "ship_id": ship_id,
+                "ship": names.get(ship_id, str(ship_id or "?")),
+                "victim_alliance_id": ally_id,
+                "victim_alliance": names.get(ally_id, "Без альянса") if ally_id else "Без альянса",
+                "victim_corp": names.get(corp_id, "") if corp_id else "",
+                "attacker_count": len(k.get("attackers") or ()),
+                "url": f"https://zkillboard.com/kill/{int(k.get('id', 0))}/",
+            })
+    return rows
 
 
 def parse_dotlan_wars(raw, limit=6):
@@ -978,6 +1154,16 @@ def resolve():
         aids -= names.keys()
         tids -= names.keys()
         cids -= names.keys()
+    now = time.time()
+    with lock:
+        recent_pids = set()
+        for w in recent.values():
+            for k in w.values():
+                if now - k.get("ts", 0) <= CAMP_WINDOW:
+                    recent_pids.update(k.get("attackers") or ())
+                    if k.get("victim"):
+                        recent_pids.add(k["victim"])
+        recent_pids -= pilot_names.keys()
     for ids in (aids, tids, cids):
         if not ids:
             continue
@@ -988,6 +1174,17 @@ def resolve():
                     names[n["id"]] = n["name"]
         except Exception as e:
             log_json("warn", "esi.names_failed", error=type(e).__name__)
+    if recent_pids:
+        try:
+            got = esi_names(recent_pids)
+            with lock:
+                pilot_names.update(got)
+                if len(pilot_names) > 8000:
+                    for pid in list(pilot_names):
+                        if pid not in recent_pids:
+                            pilot_names.pop(pid, None)
+        except Exception as e:
+            log_json("warn", "esi.pilot_names_failed", error=type(e).__name__)
 
 
 def ships(kills):
@@ -1135,6 +1332,150 @@ def view(f):
             "ships": ships(kills), "ended": f.get("ended")}
 
 
+def gang_trail(kills):
+    """Хронологический трейл ганга с подавлением одиночных коротких залётов."""
+    points = []
+    for k in sorted(kills, key=lambda k: (k.get("ts", 0), k.get("id", 0))):
+        sid = k.get("system")
+        if sid is None:
+            continue
+        ts = float(k.get("ts") or 0)
+        if points and points[-1]["system_id"] == sid:
+            points[-1]["kills"] += 1
+            points[-1]["last_ts"] = ts
+        else:
+            points.append({"system_id": sid, "kills": 1, "first_ts": ts, "last_ts": ts})
+    changed = True
+    while changed:
+        changed = False
+        for i in range(1, len(points) - 1):
+            prev, mid, nxt = points[i - 1], points[i], points[i + 1]
+            if (prev["system_id"] == nxt["system_id"] and mid["kills"] == 1
+                    and nxt["first_ts"] - prev["last_ts"] <= GANG_DETOUR_SEC):
+                prev["kills"] += nxt["kills"]
+                prev["last_ts"] = nxt["last_ts"]
+                del points[i:i + 2]
+                changed = True
+                break
+    trail = [p["system_id"] for p in points]
+    meta = [{"system_id": p["system_id"], "kills": p["kills"]} for p in points]
+    return trail, meta
+
+
+def camp_kills(kills, now):
+    return [k for k in kills
+            if now - k.get("ts", 0) <= CAMP_WINDOW
+            and 2 <= len(k.get("attackers") or ()) <= CAMP_MAX]
+
+
+def camp_components(kills):
+    n = len(kills)
+    parent = list(range(n))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    first_pair = {}
+    for idx, k in enumerate(kills):
+        ids = sorted(k.get("attackers") or ())
+        for i, a in enumerate(ids):
+            for b in ids[i + 1:]:
+                other = first_pair.setdefault((a, b), idx)
+                if other != idx:
+                    union(idx, other)
+    groups = {}
+    for idx in range(n):
+        groups.setdefault(find(idx), []).append(kills[idx])
+    comps = []
+    for ks in groups.values():
+        comps.append({
+            "kills": ks,
+            "attackers": set().union(*(k.get("attackers") or () for k in ks)),
+            "alliances": set().union(*(k.get("attacker_alliances") or () for k in ks)),
+            "victims": {k.get("victim") for k in ks if k.get("victim")},
+            "victim_alliances": {k.get("v_ally") for k in ks if k.get("v_ally")},
+        })
+    mutual = set()
+    for i, a in enumerate(comps):
+        if a["victims"] & a["attackers"] or a["victim_alliances"] & a["alliances"]:
+            mutual.add(i)
+        for j in range(i + 1, len(comps)):
+            b = comps[j]
+            ab = bool(a["victims"] & b["attackers"] or a["victim_alliances"] & b["alliances"])
+            ba = bool(b["victims"] & a["attackers"] or b["victim_alliances"] & a["alliances"])
+            if ab and ba:
+                mutual.update((i, j))
+    return [c["kills"] for i, c in enumerate(comps)
+            if i not in mutual and len(c["kills"]) >= CAMP_MIN_KILLS
+            and len(c["attackers"]) >= CAMP_MIN_COMMON]
+
+
+def camp_view(sid, kills, now):
+    attackers = Counter()
+    allies = Counter()
+    for k in kills:
+        attackers.update(k.get("attackers") or ())
+        allies.update(k.get("attacker_alliances") or ())
+
+    def pilot_name(pid):
+        return pilot_names.get(pid) or names.get(pid) or f"Пилот {pid}"
+
+    pilots = [{"id": pid, "name": pilot_name(pid), "kills": cnt}
+              for pid, cnt in sorted(attackers.items(), key=lambda kv: (-kv[1], kv[0]))]
+    alliances = [{"id": a, "name": names.get(a, f"Альянс {a}")}
+                 for a, _ in allies.most_common(4)]
+    victims = []
+    for k in sorted(kills, key=lambda k: (k.get("ts", 0), k.get("id", 0)), reverse=True)[:10]:
+        vid, vship, v_ally = k.get("victim"), k.get("vship"), k.get("v_ally")
+        victims.append({
+            "id": vid,
+            "name": pilot_name(vid) if vid else "Неизвестно",
+            "ship_id": vship,
+            "ship": names.get(vship, str(vship)) if vship else "?",
+            "alliance_id": v_ally,
+            "alliance": names.get(v_ally, "Без альянса") if v_ally else "Без альянса",
+            "isk": k.get("isk", 0),
+            "kill_id": k.get("id"),
+            "ago": int(max(0, now - k.get("ts", 0)) // 60),
+        })
+    last = max(k.get("ts", 0) for k in kills)
+    first = min(k.get("ts", 0) for k in kills)
+    return {"type": "camp", "system_id": sid, "kills": len(kills),
+            "pilots": len(attackers), "isk": sum(k.get("isk", 0) for k in kills),
+            "ago": int(max(0, now - last) // 60),
+            "minutes": int(max(0, last - first) // 60),
+            "alliances": alliances, "ships": ships(kills),
+            "attackers": pilots, "victims": victims,
+            "dark": any(99004804 in (k.get("alliances") or ()) for k in kills)}
+
+
+def camps(now=None):
+    now = time.time() if now is None else now
+    with lock:
+        buckets = [(sid, list(w.values())) for sid, w in recent.items() if w]
+    out = []
+    for sid, kills in buckets:
+        clean = camp_kills(kills, now)
+        if len(clean) < CAMP_MIN_KILLS:
+            continue
+        clean.sort(key=lambda k: (k.get("ts", 0), k.get("id", 0)))
+        comps = camp_components(clean)
+        if not comps:
+            continue
+        ks = max(comps, key=lambda ks: (len(ks), sum(k.get("isk", 0) for k in ks),
+                                        max(k.get("ts", 0) for k in ks)))
+        out.append(camp_view(sid, ks, now))
+    return sorted(out, key=lambda c: (c["ago"], -c["kills"]))[:30]
+
+
 def gangs(now=None):
     now = time.time() if now is None else now
     with lock:
@@ -1177,12 +1518,12 @@ def gangs(now=None):
         kills = sorted({k["id"]: k for k in g["k"]}.values(), key=lambda k: (k["ts"], k["id"]))
         if len(kills) < 2 or not GANG_MIN <= len(g["p"]) <= GANG_MAX:
             continue
-        trail = []
-        for k in kills:
-            if not trail or trail[-1] != k["system"]:
-                trail.append(k["system"])
+        trail, trail_meta = gang_trail(kills)
+        if not trail:
+            continue
         top = Counter(a for k in kills for a in k["alliances"]).most_common(3)
-        out.append({"system_id": trail[-1], "trail": trail, "kills": len(kills),
+        out.append({"system_id": trail[-1], "trail": trail, "trail_meta": trail_meta,
+                    "kills": len(kills),
                     "pilots": len(g["p"]), "isk": sum(k["isk"] for k in kills),
                     "ago": int((now - kills[-1]["ts"]) // 60),
                     "ships": ships(kills),
@@ -1228,7 +1569,7 @@ def build_fights(now=None):
                 "gang_rule": [GANG_MIN, GANG_MAX], "gang_window": hw,
                 "exclude": sorted(EXCLUDE),
                 "active": sorted(map(view, active.values()), key=lambda f: -f["kills"]),
-                "ended": [view(f) for f in ended], "gangs": gangs(now),
+                "ended": [view(f) for f in ended], "gangs": gangs(now), "camps": camps(now),
                 "heat": heat_all.get(str(hw), []), "heat_by": heat_all,
                 "heat_window": hw, "heat_periods": sorted(heat_all, key=int),
                 "names": {s: systems[s] for s in set(recent) | set(active) if s in systems},
@@ -1642,6 +1983,29 @@ class Web(BaseHTTPRequestHandler):
             if "gzip" in (self.headers.get("Accept-Encoding") or "").lower():
                 body, headers["Content-Encoding"] = c["gz"], "gzip"
             self.send(body, "application/json", 200, headers)
+            return
+        if path == "/api/status":
+            payload = eve_status()
+            self.send(json.dumps(payload, ensure_ascii=False).encode(), "application/json", 200,
+                      {"Cache-Control": "public, max-age=30"})
+            return
+        if path == "/api/news":
+            cat = qs.get("category", [NEWS_DEFAULT])[0]
+            if cat not in NEWS_FEEDS:
+                cat = NEWS_DEFAULT
+            payload = {"items": eve_news(cat), "category": cat, "categories": news_categories()}
+            self.send(json.dumps(payload, ensure_ascii=False).encode(), "application/json", 200,
+                      {"Cache-Control": "public, max-age=300"})
+            return
+        if path == "/api/system-kills":
+            raw_sid = qs.get("system", [""])[0]
+            sid = int(raw_sid) if raw_sid.isdigit() else 0
+            if not valid_id(sid):
+                self.send(b'{"items":[]}', "application/json", 400, {"Cache-Control": "no-store"})
+                return
+            payload = {"system": sid, "items": system_kills(sid)}
+            self.send(json.dumps(payload, ensure_ascii=False).encode(), "application/json", 200,
+                      {"Cache-Control": "public, max-age=15"})
             return
         if path == "/api/map":
             raw, packed = map_raw, map_gz

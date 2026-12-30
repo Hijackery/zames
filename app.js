@@ -8,18 +8,23 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const pluralRules=new Intl.PluralRules('ru');
 function plural(n,one,few,many){const c=pluralRules.select(Math.abs(n));return c==='one'?one:c==='few'?few:many}
 function isWormholeRegion(r){return /^[A-Z]-R\d{5}$/.test(r)||/^[A-Z0-9]{3,4}-[A-Z0-9]{1,2}$/.test(r)}
+function isWormholeSystem(id){return isWormholeRegion(info(id).region||'')}
+function inFeed(o){return showWorms||!isWormholeSystem(o.system_id)}
+function eventKind(o){if(!o) return 'f';if(Array.isArray(o.trail)) return 'g';return (o.type==='camp'||Array.isArray(o.attackers))?'c':'f'}
 
 let sys=new Map(),gatePts=null,adj=new Map(),regions=[];
-let st={loaded:false,error:false,active:[],gangs:[],heat:[],heat_by:null,heat_window:30,heat_periods:null,names:{},ended:[],rule:[10,20],gang_rule:[3,40],feed_ok:false};
+let st={loaded:false,error:false,active:[],gangs:[],camps:[],heat:[],heat_by:null,heat_window:30,heat_periods:null,names:{},ended:[],rule:[10,20],gang_rule:[3,40],feed_ok:false};
+let feedMode='active';
 let view={k:1,x:0,y:0},anim=null,raf=0;
 let kind='all',secSet=new Set(),darkExcluded=true;
-const adv={pilots:0,kills:0,isk:0,region:'',ally:'',heat:30};
+const adv={pilots:0,kills:0,isk:0,region:'',ally:'',heat:30,ship:''};
+let showWorms=false,showCamps=true;
 const HEAT_MIN=[15,30,60,180,360];
 function periodShort(m){m=+m||30;return m<60?`${m} мин`:`${m/60} ч`}
 function heatList(){const key=String(adv.heat||30),raw=st.heat_by?(Array.isArray(st.heat_by[key])?st.heat_by[key]:[]):((adv.heat||30)===30?(st.heat||[]):[]);if(!darkExcluded) return raw;return raw.map(h=>[h[0],Math.max(0,(+h[1]||0)-(+h[3]||0)),h[2],h[3]]).filter(h=>h[1]>0)}
 let seenCards=new Set(),themeFadeT=null,expandedKey=null,reportTab='fleet',popFocusReturn=null;
 let origin=null,radius=0,dist=null,selected=null,hover=null;
-let mapPopId=null,mapPopAt=null;
+let mapPopId=null,mapPopAt=null,pendingShare=false;
 let meFlew=false,pendingFly=null,fitted=false;
 let C={},blobHot=null,blobGang=null;
 let sugList=[],sugIdx=0,authKey='';
@@ -30,7 +35,7 @@ let urlRestored=false,restoringUrl=false;
 
 const params=new URLSearchParams(location.search);
 const loginFlag=params.get('login');
-const initialParams={o:params.get('o'),r:params.get('r'),s:params.get('s'),k:params.get('k'),sec:params.get('sec'),mp:params.get('mp'),mk:params.get('mk'),mi:params.get('mi'),rg:params.get('rg'),al:params.get('al'),hr:params.get('hr'),nd:params.get('nd')};
+const initialParams={o:params.get('o'),r:params.get('r'),s:params.get('s'),k:params.get('k'),sec:params.get('sec'),mp:params.get('mp'),mk:params.get('mk'),mi:params.get('mi'),rg:params.get('rg'),al:params.get('al'),hr:params.get('hr'),nd:params.get('nd'),sh:params.get('sh'),wh:params.get('wh'),cp:params.get('cp'),share:params.get('share')};
 if(params.has('login')) history.replaceState(null,'',location.pathname);
 
 function info(id){
@@ -71,6 +76,13 @@ function durText(m){
   const h=Math.floor(m/60),mm=m%60;
   return `${h} ч${mm?' '+mm+' мин':''}`;
 }
+function relAgo(sec){
+  sec=Math.max(0,Math.floor(+sec||0));
+  if(sec<60) return 'только что';
+  const m=Math.floor(sec/60);if(m<60) return `${m} ${plural(m,'минута','минуты','минут')} назад`;
+  const h=Math.floor(m/60);if(h<24) return `${h} ${plural(h,'час','часа','часов')} назад`;
+  const d=Math.floor(h/24);return `${d} ${plural(d,'день','дня','дней')} назад`;
+}
 function routeText(trail){
   const ids=(trail||[]).map(x=>+x).filter(id=>Number.isFinite(id)&&id>0);
   if(ids.length<2) return '';
@@ -89,17 +101,25 @@ function filterActive(){return !!(origin&&radius>0&&dist)}
 function inRadius(id){if(!filterActive())return true;const d=dist.get(+id);return d!=null&&d<=radius}
 function ok(id){
   const s=info(id);
+  if(!showWorms&&isWormholeRegion(s.region||'')) return false;
   if(secSet.size&&!secSet.has(secClass(s.sec))) return false;
   if(adv.region&&(s.region||'')!==adv.region) return false;
   return inRadius(id);
 }
 function eventOk(o){
+  if(eventKind(o)==='c'&&!showCamps) return false;
   if(darkExcluded&&o.dark) return false;
   if(o.pilots<adv.pilots||o.kills<adv.kills) return false;
   if(adv.isk&&(o.isk||0)<adv.isk) return false;
   if(adv.ally){
     const q=adv.ally.trim().toLowerCase();
     if(q&&!(o.alliances||[]).some(a=>String((a&&a.name)||'').toLowerCase().includes(q))) return false;
+  }
+  if(adv.ship){
+    const q=adv.ship.trim().toLowerCase(),sh=o.ships||{};
+    const lists=[sh.lost,sh.used];
+    for(const side of sh.battle_sides||[]) lists.push(side.ships_lost,side.ships_used);
+    if(!lists.some(list=>(list||[]).some(t=>String((t&&t.name)||'').toLowerCase()===q))) return false;
   }
   return ok(o.system_id);
 }
@@ -114,10 +134,31 @@ function activeFilterCount(){
   if(adv.isk>0) n++;
   if(adv.region) n++;
   if(adv.ally.trim()) n++;
+  if(adv.ship.trim()) n++;
+  if(showWorms) n++;
+  if(!showCamps) n++;
   if((adv.heat||30)!==30) n++;
   return n;
 }
 function anyFilterActive(){return activeFilterCount()>0}
+function filterSummaryText(){
+  const parts=[];
+  if(kind==='fight') parts.push('только крупные бои');
+  else if(kind==='gang') parts.push('только ганги');
+  if(!darkExcluded) parts.push('DarkSide не скрыт');
+  if(secSet.size) parts.push('секьюрити: '+[...secSet].map(x=>({high:'высокий',low:'низкий',null:'нулевой'}[x]||x)).join('/'));
+  if(origin&&radius>0) parts.push(`радиус ${radius} от ${info(origin).name}`);
+  if(adv.region) parts.push(`регион ${adv.region}`);
+  if(adv.pilots) parts.push(`пилоты ≥ ${adv.pilots}`);
+  if(adv.kills) parts.push(`потери ≥ ${adv.kills}`);
+  if(adv.isk) parts.push(`ISK ≥ ${isk(adv.isk)}`);
+  if(adv.ally.trim()) parts.push(`альянс «${adv.ally.trim()}»`);
+  if(adv.ship.trim()) parts.push(`корабль «${adv.ship.trim()}»`);
+  if((adv.heat||30)!==30) parts.push(`период ${periodShort(adv.heat)}`);
+  if(showWorms) parts.push('с червоточинами');
+  if(!showCamps) parts.push('кемпы скрыты');
+  return parts.join(' · ');
+}
 function pulsePhase(id){if(reduceMotion()) return 0;return (Math.sin(performance.now()/720+(+id%9)*0.85)+1)/2}
 
 function rgba(hex,a){
@@ -135,7 +176,7 @@ function makeBlob(color){
 }
 function readPalette(){
   const cs=getComputedStyle(document.documentElement),v=n=>cs.getPropertyValue(n).trim();
-  C={star:v('--map-star'),gate:v('--map-gate'),region:v('--map-region'),hot:v('--hot'),gang:v('--gang'),accent:v('--accent'),fg:v('--fg'),dim:v('--dim'),you:v('--you'),tipBg:v('--tip-bg')};
+  C={star:v('--map-star'),gate:v('--map-gate'),region:v('--map-region'),hot:v('--hot'),gang:v('--gang'),camp:v('--camp'),accent:v('--accent'),fg:v('--fg'),dim:v('--dim'),you:v('--you'),tipBg:v('--tip-bg')};
   blobHot=makeBlob(C.hot);blobGang=makeBlob(C.gang);
 }
 
@@ -190,19 +231,31 @@ function syncTouchAction(){
 }
 function drawRouteArrows(pts){
   if(!pts||pts.length<2) return;
-  g.save();g.fillStyle=C.gang;g.strokeStyle=C.tipBg;g.lineWidth=1;
+  const segs=[];let total=0;
   for(let i=1;i<pts.length;i++){
     const [x1,y1]=pts[i-1],[x2,y2]=pts[i],dx=x2-x1,dy=y2-y1,len=Math.hypot(dx,dy);
-    if(len<13) continue;
-    const ux=dx/len,uy=dy/len,n=len>58?2:1;
-    for(let j=1;j<=n;j++){
-      const t=j/(n+1),mx=x1+dx*t,my=y1+dy*t,size=clamp(4.2+Math.sqrt(view.k)*.6,4.5,6.6);
-      g.beginPath();
-      g.moveTo(mx+ux*size,my+uy*size);
-      g.lineTo(mx-ux*size+uy*size*.72,my-uy*size-ux*size*.72);
-      g.lineTo(mx-ux*size-uy*size*.72,my-uy*size+ux*size*.72);
-      g.closePath();g.stroke();g.fill();
-    }
+    if(len<0.01) continue;
+    segs.push({x1,y1,ux:dx/len,uy:dy/len,len,start:total});total+=len;
+  }
+  if(total<10||!segs.length) return;
+  const spacing=Math.min(54,Math.max(24,total/2)),size=clamp(4.2+Math.sqrt(view.k)*.6,4.5,6.6);
+  const ds=[];
+  if(total<40){ds.push(total/2)}
+  else{
+    const phase=reduceMotion()?spacing/2:((performance.now()/34)%spacing);
+    for(let d=phase;d<total;d+=spacing) ds.push(d);
+    if(!ds.length) ds.push(total/2);
+  }
+  g.save();g.fillStyle=C.gang;g.strokeStyle=C.tipBg;g.lineWidth=1;
+  for(const d of ds){
+    let seg=segs[0];
+    for(const s of segs){if(d>=s.start&&d<=s.start+s.len){seg=s;break}}
+    const t=d-seg.start,mx=seg.x1+seg.ux*t,my=seg.y1+seg.uy*t,ux=seg.ux,uy=seg.uy;
+    g.beginPath();
+    g.moveTo(mx+ux*size,my+uy*size);
+    g.lineTo(mx-ux*size+uy*size*.72,my-uy*size-ux*size*.72);
+    g.lineTo(mx-ux*size-uy*size*.72,my-uy*size+ux*size*.72);
+    g.closePath();g.stroke();g.fill();
   }
   g.restore();
 }
@@ -247,16 +300,49 @@ function draw(){
     g.lineJoin='round';g.lineCap='round';
     for(const q of st.gangs){
       if(!eventOk(q)) continue;
-      const pts=[];
-      for(const id of q.trail){const s=sys.get(id);if(s)pts.push([s.x*k+x0,s.y*k+y0])}
+      const path=gangPath(q.trail),pts=[];
+      for(const id of path){const s=sys.get(id);if(s)pts.push([s.x*k+x0,s.y*k+y0])}
       if(!pts.length) continue;
       g.strokeStyle=C.gang;g.fillStyle=C.gang;g.lineWidth=2;g.globalAlpha=.88;
       g.beginPath();pts.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.stroke();
       drawRouteArrows(pts);
+      const counts=new Map((q.trail_meta||[]).map(p=>[+p.system_id,+p.kills||0]));
+      const trailIds=(q.trail||[]).map(x=>+x);
+      for(let i=0;i<trailIds.length-1;i++){
+        const s=sys.get(trailIds[i]);if(!s) continue;
+        const x=s.x*k+x0,y=s.y*k+y0,rr=clamp(2.2+Math.sqrt(counts.get(trailIds[i])||1)*.7,2.4,4.6);
+        g.beginPath();g.arc(x,y,rr,0,Math.PI*2);g.fillStyle=C.tipBg;g.fill();
+        g.strokeStyle=C.gang;g.lineWidth=1.4;g.stroke();
+      }
       const [lx,ly]=pts[pts.length-1];
-      g.beginPath();g.arc(lx,ly,4.5,0,Math.PI*2);g.fill();
+      g.beginPath();g.arc(lx,ly,4.5,0,Math.PI*2);g.fillStyle=C.gang;g.fill();
+      g.strokeStyle=C.tipBg;g.lineWidth=1.5;g.stroke();
     }
     g.globalAlpha=1;
+  }
+  if(kind==='all'){
+    for(const c of st.camps||[]){
+      if(!eventOk(c)) continue;
+      const s=sys.get(+c.system_id);if(!s) continue;
+      const x=s.x*k+x0,y=s.y*k+y0;
+      if(x<-50||x>w+50||y<-50||y>h+50) continue;
+      const ph=pulsePhase(c.system_id+3000);
+      const rr=8+ph*1.3;
+      g.save();g.translate(x,y);g.rotate(Math.PI/4);
+      g.fillStyle=C.tipBg;g.strokeStyle=C.camp;g.lineWidth=2;g.globalAlpha=.96;
+      g.fillRect(-rr,-rr,rr*2,rr*2);g.strokeRect(-rr,-rr,rr*2,rr*2);
+      g.globalAlpha=.35;g.lineWidth=1;g.strokeRect(-rr-4,-rr-4,(rr+4)*2,(rr+4)*2);
+      g.restore();g.globalAlpha=1;
+      const label=`КЕМП · ${c.pilots}`;
+      g.font='600 11px '+MONO;
+      const tw=g.measureText(label).width,lx=x+rr+8,ly=y-4;
+      const box=[lx-4,ly-12,lx+tw+4,ly+4];
+      if(!labelBoxes.some(p=>box[0]<p[2]&&box[2]>p[0]&&box[1]<p[3]&&box[3]>p[1])){
+        labelBoxes.push(box);
+        g.globalAlpha=.84;g.fillStyle=C.tipBg;g.fillRect(lx-4,ly-12,tw+8,16);
+        g.globalAlpha=1;g.fillStyle=C.camp;g.fillText(label,lx,ly);
+      }else{g.globalAlpha=1}
+    }
   }
   if(kind!=='gang'){
     for(const f of st.active){
@@ -307,6 +393,7 @@ function draw(){
     if(hover!=null) prio.set(+hover,0);
     if(kind!=='gang') for(const f of st.active){if(eventOk(f)&&!prio.has(+f.system_id)) prio.set(+f.system_id,1)}
     if(kind!=='fight') for(const q of st.gangs){if(eventOk(q)&&!prio.has(+q.system_id)) prio.set(+q.system_id,1)}
+    if(kind==='all') for(const c of st.camps||[]){if(eventOk(c)&&!prio.has(+c.system_id)) prio.set(+c.system_id,1)}
     const labels=[];
     for(const s of sys.values()){
       if(fa&&!inRadius(s.id)) continue;
@@ -393,7 +480,212 @@ function updateFeed(){
   pill.setAttribute('aria-label',`Статус ленты: ${detail}`);
   updateUpdated();
 }
+const STATUS_IND={none:'Все системы работают',minor:'Незначительные сбои',major:'Крупный сбой',critical:'Критический сбой',maintenance:'Плановые работы'};
+const COMP_ST={operational:'Работает',degraded_performance:'Замедление',partial_outage:'Частичные сбои',major_outage:'Крупный сбой',under_maintenance:'Обслуживание'};
+const INC_ST={investigating:'Расследуется',identified:'Причина найдена',monitoring:'Наблюдение',verifying:'Проверка',resolved:'Решено',scheduled:'Запланировано',in_progress:'Идёт',completed:'Завершено'};
+const IMPACT_ST={none:'Без влияния',minor:'Незначительное',major:'Крупное',critical:'Критическое',maintenance:'Обслуживание'};
+let statusData=null,statusBusy=false,statusPinned=false,statusHideT=null;
+const statusPopEl=$('statusPop'),feedPillEl=$('feedPill');
+function statusSafeUrl(u){u=String(u||'');return /^https:\/\//.test(u)?u:''}
+function statusCompRow(c,indent){
+  const st=String(c.status||'unknown'),cls='status-row'+(indent?' status-indent':'');
+  return `<div class="${cls}" data-state="${esc(st)}"><i class="status-dot"></i><b>${esc(c.name||'—')}</b><span>${esc(COMP_ST[st]||st)}</span></div>`;
+}
+function renderStatus(){
+  if(statusPopEl.hidden) return;
+  if(!statusData){statusPopEl.innerHTML='<p class="status-note">Загружаю статус EVE Online…</p>';return}
+  const d=statusData,ind=STATUS_IND[d.indicator]?d.indicator:'unknown';
+  const comps=Array.isArray(d.components)?d.components:[];
+  const tr=d.tranquility||comps.find(c=>String(c.name||'').toLowerCase()==='tranquility')||null;
+  const children=c=>comps.filter(x=>x&&!x.is_group&&c&&x.group&&x.group===c.name);
+  const trKids=children(tr);
+  const groups=comps.filter(c=>c&&c.is_group&&c.name!=='Tranquility');
+  const groupNames=new Set(groups.map(g=>g.name));
+  const rest=comps.filter(c=>c&&!c.is_group&&c.name!=='Tranquility'&&!(c.group&&(c.group==='Tranquility'||groupNames.has(c.group))));
+  let body='';
+  if(tr){
+    body+=`<div class="status-section"><div class="status-sec-title">Tranquility</div><div class="status-row status-group-head" data-state="${esc(tr.status||'unknown')}"><i class="status-dot"></i><b>${esc(tr.name||'Tranquility')}</b><span>${esc(COMP_ST[tr.status]||tr.status||'Неизвестно')}</span></div>${trKids.map(c=>statusCompRow(c,true)).join('')}</div>`;
+  }
+  if(groups.length){
+    body+=`<div class="status-section"><div class="status-sec-title">Сервисы и группы</div>${groups.map(g=>`<div class="status-group"><div class="status-row status-group-head" data-state="${esc(g.status||'unknown')}"><i class="status-dot"></i><b>${esc(g.name)}</b><span>${esc(COMP_ST[g.status]||g.status||'Неизвестно')}</span></div>${children(g).map(c=>statusCompRow(c,true)).join('')}</div>`).join('')}</div>`;
+  }
+  if(rest.length){
+    body+=`<div class="status-section"><div class="status-sec-title">Остальные компоненты</div>${rest.map(c=>statusCompRow(c,false)).join('')}</div>`;
+  }
+  const incs=Array.isArray(d.incidents)?d.incidents:[];
+  if(incs.length){
+    body+=`<div class="status-section"><div class="status-sec-title">Инциденты</div>${incs.map(inc=>{
+      const u=statusSafeUrl(inc.shortlink),name=esc(inc.name||'Инцидент');
+      const imp=IMPACT_ST[inc.impact]||inc.impact||'',st=INC_ST[inc.status]||inc.status||'';
+      return `<div class="status-row" data-state="${esc(inc.impact||'')}"><i class="status-dot"></i><b>${u?`<a class="status-src" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${name}</a>`:name}</b><span>${esc([imp,st].filter(Boolean).join(' · '))}</span></div>`;
+    }).join('')}</div>`;
+  }
+  const mts=(Array.isArray(d.scheduled_maintenances)?d.scheduled_maintenances:[]).filter(m=>m&&m.status!=='completed');
+  if(mts.length){
+    body+=`<div class="status-section"><div class="status-sec-title">Плановые работы</div>${mts.map(m=>{
+      const u=statusSafeUrl(m.shortlink),name=esc(m.name||'Работы');
+      const st=INC_ST[m.status]||m.status||'';
+      return `<div class="status-row" data-state="${esc(m.status||'')}"><i class="status-dot"></i><b>${u?`<a class="status-src" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${name}</a>`:name}</b><span>${esc(st)}</span></div>`;
+    }).join('')}</div>`;
+  }
+  const overall=STATUS_IND[ind]||d.description||'Статус EVE Online';
+  const note=(!d.ok&&STATUS_IND[ind]&&d.description)?`<p class="status-note">${esc(d.description)}</p>`:'';
+  const src=statusSafeUrl(d.url)||'https://status.eveonline.com/';
+  statusPopEl.innerHTML=`<div class="status-head"><div class="status-title"><a href="${esc(src)}" target="_blank" rel="noopener noreferrer">Статус EVE Online ↗</a></div></div><div class="status-overall" data-state="${esc(ind)}"><i class="status-dot"></i><span>${esc(overall)}</span></div>${note}${body}<p class="status-note"><a class="status-src" href="${esc(src)}" target="_blank" rel="noopener noreferrer">status.eveonline.com ↗</a></p>`;
+}
+async function loadStatus(force){
+  if(statusBusy) return;
+  if(!force&&statusData&&Date.now()-(statusData._at||0)<60000){renderStatus();return}
+  statusBusy=true;
+  try{
+    const r=await fetch('api/status',{cache:'no-store'});
+    if(!r.ok) throw new Error('status '+r.status);
+    const data=await r.json();
+    statusData={...data,_at:Date.now()};
+  }catch(e){
+    if(!statusData) statusData={ok:false,indicator:'unknown',description:'Статус EVE Online временно недоступен',components:[],incidents:[],scheduled_maintenances:[],_at:Date.now()};
+  }
+  statusBusy=false;
+  renderStatus();
+}
+function openStatus(pin){
+  clearTimeout(statusHideT);
+  if(pin) statusPinned=true;
+  statusPopEl.hidden=false;feedPillEl.setAttribute('aria-expanded','true');
+  renderStatus();loadStatus(false);
+}
+function closeStatus(){
+  clearTimeout(statusHideT);statusPinned=false;
+  statusPopEl.hidden=true;feedPillEl.setAttribute('aria-expanded','false');
+}
+function scheduleStatusClose(){
+  clearTimeout(statusHideT);
+  if(statusPinned) return;
+  statusHideT=setTimeout(()=>{if(!statusPinned) closeStatus()},180);
+}
+if(feedPillEl&&statusPopEl){
+  feedPillEl.addEventListener('mouseenter',()=>openStatus(false));
+  feedPillEl.addEventListener('mouseleave',scheduleStatusClose);
+  statusPopEl.addEventListener('mouseenter',()=>clearTimeout(statusHideT));
+  statusPopEl.addEventListener('mouseleave',scheduleStatusClose);
+  feedPillEl.addEventListener('focus',()=>openStatus(false));
+  feedPillEl.addEventListener('blur',scheduleStatusClose);
+  statusPopEl.addEventListener('focusin',()=>clearTimeout(statusHideT));
+  statusPopEl.addEventListener('focusout',scheduleStatusClose);
+  feedPillEl.addEventListener('click',e=>{
+    e.preventDefault();
+    if(!statusPopEl.hidden&&statusPinned) closeStatus();
+    else openStatus(true);
+  });
+  feedPillEl.addEventListener('keydown',e=>{
+    if(e.key==='Enter'||e.key===' '){
+      e.preventDefault();
+      if(!statusPopEl.hidden&&statusPinned) closeStatus();
+      else openStatus(true);
+    }else if(e.key==='Escape'&&!statusPopEl.hidden){
+      e.preventDefault();e.stopPropagation();closeStatus();
+    }
+  });
+  document.addEventListener('pointerdown',e=>{
+    if(statusPopEl.hidden) return;
+    if(!feedPillEl.contains(e.target)&&!statusPopEl.contains(e.target)) closeStatus();
+  });
+}
 function zkUrl(id){return `https://zkillboard.com/system/${+id}/`}
+function routeSource(){if(origin) return +origin;if(st.me&&st.me.logged_in&&st.me.system_id) return +st.me.system_id;return null}
+function shortestPath(from,to){
+  from=+from;to=+to;if(!from||!to||!adj.size) return null;
+  if(from===to) return [from];
+  const prev=new Map([[from,null]]),q=[from];
+  for(let h=0;h<q.length;h++){
+    const u=q[h];
+    for(const v of adj.get(u)||[]){
+      if(prev.has(v)) continue;
+      prev.set(v,u);
+      if(v===to){const path=[];let cur=v;while(cur!=null){path.push(cur);cur=prev.get(cur)}return path.reverse()}
+      q.push(v);
+    }
+  }
+  return null;
+}
+const pathCache=new Map();
+function gangPath(trail){
+  const ids=(trail||[]).map(x=>+x).filter(x=>Number.isFinite(x)&&x>0);
+  if(ids.length<2) return ids;
+  const out=[ids[0]];
+  for(let i=1;i<ids.length;i++){
+    const a=ids[i-1],b=ids[i];
+    let path=null;
+    if(adj.size&&sys.has(a)&&sys.has(b)){
+      const key=a+'>'+b;
+      if(pathCache.has(key)) path=pathCache.get(key);
+      else{path=shortestPath(a,b)||null;pathCache.set(key,path)}
+    }
+    if(path&&path.length>1){for(let j=1;j<path.length;j++) out.push(+path[j])}
+    else if(out[out.length-1]!==b) out.push(b);
+  }
+  return out.filter((id,i)=>i===0||id!==out[i-1]);
+}
+function battleRoute(to){
+  const from=routeSource();to=+to;
+  if(!from||!to) return null;
+  const path=shortestPath(from,to);if(!path) return null;
+  return {from,to,path,jumps:path.length-1};
+}
+function dotlanRouteUrl(from,to){
+  return `https://evemaps.dotlan.net/route/${encodeURIComponent(info(from).name||String(from))}:${encodeURIComponent(info(to).name||String(to))}`;
+}
+function routeFromText(from){return (origin&&+origin===+from)?`от точки отсчёта ${esc(info(from).name)}`:`от вашей системы ${esc(info(from).name)}`}
+let toastTimer=null;
+function showToast(text){
+  const el=$('toast');if(!el) return;
+  el.textContent=text;el.hidden=false;
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>{el.hidden=true},2400);
+}
+async function copyText(text){
+  try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(text);return true}}catch(e){}
+  const ta=document.createElement('textarea');ta.value=text;ta.setAttribute('readonly','');ta.className='copy-buffer';
+  document.body.appendChild(ta);ta.select();let ok=false;try{ok=document.execCommand('copy')}catch(e){}ta.remove();return ok;
+}
+function shareUrl(id){
+  try{const u=new URL(location.href);u.searchParams.delete('login');u.searchParams.set('s',String(+id));u.searchParams.set('share','1');return u.href}
+  catch(e){return location.href.split('#')[0]}
+}
+async function shareSystem(id){
+  id=+id||0;if(!id) return;
+  const s=info(id),url=shareUrl(id),title=`Бой в ${s.name||id} — Zames`,text=`Бой в ${s.name||id} · ${s.region||'New Eden'}`;
+  if(navigator.share){
+    try{await navigator.share({title,text,url});return}
+    catch(e){if(e&&e.name==='AbortError') return}
+  }
+  showToast(await copyText(url)?'Ссылка на бой скопирована':'Не удалось скопировать ссылку');
+}
+const killCache=new Map(),killBusy=new Map();
+function killsHtml(items){
+  if(!items||!items.length) return '<span class="kill-empty">За последние часы киллов нет.</span>';
+  return items.map(k=>{
+    const shipId=+k.ship_id||0,icon=shipId?`<img class="ship-ico" src="https://images.evetech.net/types/${shipId}/icon?size=32" width="22" height="22" loading="lazy" alt="" referrerpolicy="no-referrer">`:'<span class="ship-noimg">?</span>';
+    const victim=[k.victim_alliance||'Без альянса',k.victim_corp||''].filter(Boolean).join(' · ');
+    return `<a class="kill-row" href="${esc(k.url||'')}" target="_blank" rel="noopener noreferrer" title="Открыть килл на zKillboard">${icon}<span class="kill-main"><b>${esc(k.ship||'?')}</b><span class="kill-sub">${esc(victim)}</span></span><span class="kill-meta"><b>${isk(k.isk)} ISK</b><span>${+k.attacker_count||0} атак. · ${relAgo(k.age)}</span></span></a>`;
+  }).join('');
+}
+function loadPopupKills(id){
+  id=+id||0;const wrap=$('popKills'),body=$('popKillsBody');if(!wrap||!body||+wrap.dataset.killsFor!==id) return;
+  const c=killCache.get(id);
+  if(c){body.innerHTML=killsHtml(c.items);if(Date.now()-c.at<30000) return}
+  if(killBusy.get(id)) return;
+  if(!c) body.innerHTML='<span class="kill-empty">Загружаю последние киллы…</span>';
+  killBusy.set(id,true);
+  fetch('api/system-kills?system='+encodeURIComponent(id),{cache:'no-store'})
+    .then(r=>{if(!r.ok) throw new Error('kills '+r.status);return r.json()})
+    .then(d=>{
+      const items=Array.isArray(d.items)?d.items:[];killCache.set(id,{at:Date.now(),items});
+      const b=$('popKillsBody');if(mapPopId===id&&b) b.innerHTML=killsHtml(items);
+    })
+    .catch(()=>{const b=$('popKillsBody');if(mapPopId===id&&b&&!c) b.innerHTML='<span class="kill-empty">Лента киллов недоступна.</span>'})
+    .finally(()=>killBusy.delete(id));
+}
 function shipHtml(list){
   if(!list||!list.length) return '<span class="ship-empty">нет данных</span>';
   return list.map(t=>`<span class="ship-row"><img class="ship-ico" src="https://images.evetech.net/types/${+t.id}/icon?size=32" width="22" height="22" loading="lazy" alt="" referrerpolicy="no-referrer"><span class="ship-name" title="${esc(t.name)}">${esc(t.name)}</span><span class="ship-n">×${+t.n}</span></span>`).join('');
@@ -407,19 +699,28 @@ function battleReport(o){
   const corpName=(id,name)=>name||((st.names&&st.names[id])||String(id));
   const profileFor=id=>((st.alliance_profiles||{})[String(id)]||null);
   const sideHead=(side,idx,extra='')=>`<div class="br-bside-head"><span class="br-bside-name">Сторона ${idx+1} · ${esc(side.name||'Без альянса')}${side.estimated?'<span class="br-est" title="Сгруппировано по киллмейлам текущего боя, не по долгосрочной статистике">предположительно</span>':''}</span>${extra}</div>`;
+  const totalSideIsk=sides.reduce((a,s)=>a+Math.max(0,+s.isk_lost||0),0);
+  const totalSideLosses=sides.reduce((a,s)=>a+Math.max(0,+s.kills_lost||0),0);
+  const overview=sides.length>=2?`<div class="br-sides" aria-label="Стороны боя"><div class="br-sides-title"><span>Стороны боя · ${sides.length}</span><span class="br-sides-total">${totalSideLosses} ${plural(totalSideLosses,'потеря','потери','потерь')} · ${isk(totalSideIsk)} ISK</span></div><div class="br-sides-grid">${sides.map((side,idx)=>{
+    const lost=Math.max(0,+side.isk_lost||0),n=Math.max(0,+side.kills_lost||0);
+    const eff=totalSideIsk>0?Math.max(0,Math.min(100,(totalSideIsk-lost)/totalSideIsk*100)):0;
+    const su=side.ships_used||[],ut=Number.isFinite(side.used_total)?side.used_total:sum(su);
+    const topLost=topShipText(side.ships_lost,2);
+    return `<div class="br-side-card" data-side="${idx%4}"><div class="br-side-head"><span class="br-side-badge">${idx+1}</span><span class="br-side-name">${esc(side.name||'Без альянса')}</span>${side.estimated?'<span class="br-est" title="Сгруппировано по киллмейлам текущего боя, не по долгосрочной статистике">предположительно</span>':''}</div><div class="br-side-metrics"><span><b>${n}</b> ${plural(n,'потеря','потери','потерь')}</span><span><b>${isk(lost)}</b> ISK</span></div><div class="br-side-sub"><span>Эффективность <b>${eff.toFixed(0)}%</b></span><span>в атаке <b>${ut}</b></span></div><div class="br-side-ships">${topLost?`Потери: ${esc(topLost)}`:'Потерь нет'}</div></div>`;
+  }).join('')}</div></div>`:'';
   let sidesHtml='';
   if(sides.length){
     if(reportTab==='fleet'){
       sidesHtml=`<div class="br-battle">${sides.map((side,idx)=>{
         const su=side.ships_used||[],ut=Number.isFinite(side.used_total)?side.used_total:sum(su);
-        return `<div class="br-bside">${sideHead(side,idx,`<span class="br-bside-num">в атаке: ${+su.reduce((a,t)=>a+(+t.n||0),0)||ut} ${plural(+su.reduce((a,t)=>a+(+t.n||0),0)||ut,'корабль','корабля','кораблей')}</span>`)}<div class="ship-title">${shipTitle('Флот в киллмейлах',su,ut)}</div><div class="ship-grid">${shipHtml(su)}</div></div>`;
+        return `<div class="br-bside" data-side="${idx%4}">${sideHead(side,idx,`<span class="br-bside-num">в атаке: ${+su.reduce((a,t)=>a+(+t.n||0),0)||ut} ${plural(+su.reduce((a,t)=>a+(+t.n||0),0)||ut,'корабль','корабля','кораблей')}</span>`)}<div class="ship-title">${shipTitle('Флот в киллмейлах',su,ut)}</div><div class="ship-grid">${shipHtml(su)}</div></div>`;
       }).join('')}</div>`;
     }else if(reportTab==='losses'){
       sidesHtml=`<div class="br-battle">${sides.map((side,idx)=>{
         const sl=side.ships_lost||[],lt=Number.isFinite(side.lost_total)?side.lost_total:sum(sl),n=+side.kills_lost||0;
-        return `<div class="br-bside">${sideHead(side,idx,`<span class="br-bside-num">потеряно: ${n} ${plural(n,'корабль','корабля','кораблей')} · ${isk(side.isk_lost||0)} ISK</span>`)}<div class="ship-title">${shipTitle('Потери',sl,lt)}</div><div class="ship-grid">${shipHtml(sl)}</div></div>`;
+        return `<div class="br-bside" data-side="${idx%4}">${sideHead(side,idx,`<span class="br-bside-num">потеряно: ${n} ${plural(n,'корабль','корабля','кораблей')} · ${isk(side.isk_lost||0)} ISK</span>`)}<div class="ship-title">${shipTitle('Потери',sl,lt)}</div><div class="ship-grid">${shipHtml(sl)}</div></div>`;
       }).join('')}</div>`;
-    }else{
+    }else if(reportTab==='corps'){
       sidesHtml=`<div class="br-corp-list">${sides.map((side,idx)=>{
         const corps=side.corps||[];
         const items=corps.length?corps.map(c=>`<a href="https://zkillboard.com/corporation/${+c.id}/" target="_blank" rel="noopener noreferrer">${esc(corpName(c.id,c.name))}</a>`).join(''):'<span>корпуса не указаны в киллмейлах</span>';
@@ -435,30 +736,41 @@ function battleReport(o){
           const links=[p.dotlan_url?`<a href="${esc(p.dotlan_url)}" target="_blank" rel="noopener noreferrer">Dotlan</a>`:'',p.wars_url?`<a href="${esc(p.wars_url)}" target="_blank" rel="noopener noreferrer">войны Dotlan</a>`:''].filter(Boolean).join(' · ');
           return `<div class="br-profile"><b>${esc(p.name||('Альянс '+p.id))}</b>${meta.length?' · '+meta.join(' · '):''}${links?` · ${links}`:''}${warsHtml}</div>`;
         }).join('');
-        return `<div class="br-corp-side"><div class="br-corp-name">Сторона ${idx+1} · ${esc(side.name||'Без альянса')}${side.estimated?'<span class="br-est" title="Сгруппировано по киллмейлам текущего боя">предположительно</span>':''}</div><div class="br-corp-items">${items}</div>${profHtml}</div>`;
+        return `<div class="br-corp-side" data-side="${idx%4}"><div class="br-corp-name"><span class="br-side-badge">${idx+1}</span><span>${esc(side.name||'Без альянса')}${side.estimated?'<span class="br-est" title="Сгруппировано по киллмейлам текущего боя">предположительно</span>':''}</span></div><div class="br-corp-items">${items}</div>${profHtml}</div>`;
       }).join('')}</div>`;
+    }else{
+      const totalIsk=sides.reduce((a,s)=>a+Math.max(0,+s.isk_lost||0),0);
+      const totalLosses=sides.reduce((a,s)=>a+Math.max(0,+s.kills_lost||0),0);
+      sidesHtml=`<div class="br-analytics"><div class="br-ana-total"><span>Всего потерь: <b>${totalLosses}</b></span><span>Общий ущерб: <b>${isk(totalIsk)}</b> ISK</span></div>${sides.map((side,idx)=>{
+        const lost=Math.max(0,+side.isk_lost||0),n=Math.max(0,+side.kills_lost||0);
+        const eff=totalIsk>0?Math.max(0,Math.min(100,(totalIsk-lost)/totalIsk*100)):0;
+        const share=totalIsk>0?lost/totalIsk*100:0;
+        return `<div class="br-ana-row" data-side="${idx%4}"><div class="br-ana-head"><span class="br-ana-name">Сторона ${idx+1} · ${esc(side.name||'Без альянса')}</span><span class="br-ana-eff">${eff.toFixed(1)}%</span></div><progress max="100" value="${eff.toFixed(1)}" aria-label="ISK-эффективность стороны ${idx+1}"></progress><div class="br-ana-nums"><span>Потери: <b>${n}</b> · <b>${isk(lost)}</b> ISK</span><span>Доля ущерба: <b>${share.toFixed(1)}%</b></span></div></div>`;
+      }).join('')}<p class="br-note">ISK-эффективность — доля ущерба, нанесённого противнику, от общего ущерба боя. Расчёт по киллмейлам, поэтому стороны с малым числом потерь могут выглядеть выгоднее.</p></div>`;
     }
   }else{
     sidesHtml=`<div class="ships"><div class="ship-side lost"><div class="ship-title">${shipTitle('Потери',lost,lostTotal)}</div><div class="ship-grid">${shipHtml(lost)}</div></div><div class="ship-side used"><div class="ship-title">${shipTitle('Атака',used,usedTotal)}</div><div class="ship-grid">${shipHtml(used)}</div></div></div>`;
   }
-  const tabs=`<div class="br-tabs" role="tablist" aria-label="Раздел отчёта">${[['fleet','Флот'],['losses','Потери'],['corps','Корпорации']].map(([k,l])=>`<button type="button" class="br-tab" role="tab" aria-selected="${reportTab===k}" data-br-tab="${k}">${l}</button>`).join('')}</div>`;
+  const tabs=`<div class="br-tabs" role="tablist" aria-label="Раздел отчёта">${[['fleet','Флот'],['losses','Потери'],['corps','Корпорации'],['analytics','Аналитика']].map(([k,l])=>`<button type="button" class="br-tab" role="tab" aria-selected="${reportTab===k}" data-br-tab="${k}">${l}</button>`).join('')}</div>`;
   const srRows=sides.map((side,idx)=>`<tr><td>${idx+1}</td><td>${esc(side.name||'')}</td><td>${side.estimated?'предположительно':'точно'}</td><td>${+side.kills_lost||0}</td><td>${Math.round(+side.isk_lost||0)}</td><td>${esc((side.corps||[]).map(c=>corpName(c.id,c.name)).join(', '))}</td></tr>`).join('');
-  const sr=`<table class="sr-only"><caption>Стороны боя</caption><thead><tr><th>Сторона</th><th>Название</th><th>Группировка</th><th>Потери</th><th>ISK</th><th>Корпорации</th></tr></thead><tbody>${srRows}</tbody></table>`;
-  return `<div class="br">${tabs}${sidesHtml}${sr}<p class="br-note">Мини-отчёт по сторонам: стороны и корпорации сгруппированы по данным киллмейлов текущего боя; флаг «предположительно» означает эвристическую группировку. Состав — корабли, замеченные в киллмейлах, а не полный ростер флота; потери — все погибшие корабли.</p></div>`;
+  const sr=`<div class="sr-only"><table><caption>Стороны боя</caption><thead><tr><th>Сторона</th><th>Название</th><th>Группировка</th><th>Потери</th><th>ISK</th><th>Корпорации</th></tr></thead><tbody>${srRows}</tbody></table></div>`;
+  return `<div class="br">${overview}${tabs}${sidesHtml}${sr}<p class="br-note">Мини-отчёт по сторонам: стороны и корпорации сгруппированы по данным киллмейлов текущего боя; флаг «предположительно» означает эвристическую группировку. Состав — корабли, замеченные в киллмейлах, а не полный ростер флота; потери — все погибшие корабли.</p></div>`;
 }
-function setReportTab(tab,refocus){
-  if(!['fleet','losses','corps'].includes(tab)) return;
+function setReportTab(tab,refocus,where){
+  if(!['fleet','losses','corps','analytics'].includes(tab)) return;
   reportTab=tab;
   panel();
   if(mapPopId!=null) renderMapPop();
   if(refocus){
-    const el=document.querySelector(`#list .card.is-open .br-tab[data-br-tab="${tab}"]`)||document.querySelector(`#mapPop .br-tab[data-br-tab="${tab}"]`);
+    const root=where==='mapPop'?mapPop:where==='list'?document.querySelector('#list .card.is-open'):(mapPopId!=null?mapPop:document.querySelector('#list .card.is-open'));
+    const el=root&&root.querySelector?root.querySelector(`.br-tab[data-br-tab="${tab}"]`):null;
     if(el) el.focus({preventScroll:true});
   }
 }
 function renderMapTable(){
   const box=$('mapTableWrap');if(!box) return;
   const fights=(st.active||[]).filter(f=>eventOk(f)),gangs=(st.gangs||[]).filter(q=>eventOk(q));
+  const camps=showCamps&&kind==='all'?(st.camps||[]).filter(c=>eventOk(c)):[];
   const rows=[];
   for(const f of fights){
     const s=info(f.system_id);
@@ -468,89 +780,254 @@ function renderMapTable(){
     const s=info(q.system_id);
     rows.push(`<tr><td>Ганг</td><td>${esc(s.name)}</td><td>${esc(s.region||'')}</td><td>${+q.pilots||0}</td><td>${+q.kills||0}</td><td>${Math.round(+q.isk||0)}</td><td>${q.ago<=0?'только что':q.ago+' мин назад'}</td></tr>`);
   }
-  box.innerHTML=`<table><caption>Активные бои и ганги на карте</caption><thead><tr><th>Тип</th><th>Система</th><th>Регион</th><th>Пилоты</th><th>Потери</th><th>ISK</th><th>Статус</th></tr></thead><tbody>${rows.join('')||'<tr><td colspan="7">Событий нет</td></tr>'}</tbody></table>`;
+  for(const c of camps){
+    const s=info(c.system_id);
+    rows.push(`<tr><td>Кемп</td><td>${esc(s.name)}</td><td>${esc(s.region||'')}</td><td>${+c.pilots||0}</td><td>${+c.kills||0}</td><td>${Math.round(+c.isk||0)}</td><td>${c.ago<=0?'только что':c.ago+' мин назад'}</td></tr>`);
+  }
+  box.innerHTML=`<table><caption>Активные бои, ганги и кемпы на карте</caption><thead><tr><th>Тип</th><th>Система</th><th>Регион</th><th>Пилоты</th><th>Потери</th><th>ISK</th><th>Статус</th></tr></thead><tbody>${rows.join('')||'<tr><td colspan="7">Событий нет</td></tr>'}</tbody></table>`;
 }
 
-function cardMore(o,cardKind){
+function campCompositionHtml(o){
+  const sh=o.ships||{},used=sh.used||[],attackers=o.attackers||[],victims=o.victims||[],alliances=o.alliances||[];
+  const pilotLinks=attackers.slice(0,30).map(p=>`<a class="camp-pill" href="https://zkillboard.com/character/${+p.id}/" target="_blank" rel="noopener noreferrer" title="Пилот на zKillboard">${esc(p.name||('Пилот '+p.id))}<b>×${+p.kills||0}</b></a>`).join('');
+  const allyLinks=alliances.map(a=>`<a class="camp-pill" href="https://zkillboard.com/alliance/${+a.id}/" target="_blank" rel="noopener noreferrer" title="Альянс на zKillboard">${esc(a.name||('Альянс '+a.id))}</a>`).join('');
+  const victimRows=victims.map(v=>{
+    const href=v.kill_id?`https://zkillboard.com/kill/${+v.kill_id}/`:(v.id?`https://zkillboard.com/character/${+v.id}/`:zkUrl(o.system_id));
+    const title=v.kill_id?'Открыть килл на zKillboard':'Открыть на zKillboard';
+    return `<a class="camp-victim" href="${href}" target="_blank" rel="noopener noreferrer" title="${title}"><span>${esc(v.ship||'?')}</span><span>${esc(v.name||'Пилот')}</span>${v.alliance&&v.alliance!=='Без альянса'?`<small>${esc(v.alliance)}</small>`:''}<b>${isk(v.isk)} ISK</b></a>`;
+  }).join('');
+  return `<div class="camp-compose">
+    <div class="camp-col">
+      <div class="ship-title">Корабли атакующих${used.length?' · '+used.reduce((a,t)=>a+(+t.n||0),0):''}</div>
+      <div class="ship-grid">${shipHtml(used)}</div>
+      <div class="ship-title camp-title">Пилоты · ${attackers.length}</div>
+      <div class="camp-list">${pilotLinks||'<span class="ship-empty">пилоты не указаны</span>'}</div>
+      <div class="ship-title camp-title">Альянсы</div>
+      <div class="camp-list">${allyLinks||'<span class="ship-empty">альянсы не указаны</span>'}</div>
+    </div>
+    <div class="camp-col">
+      <div class="ship-title">Жертвы · ${victims.length}</div>
+      <div class="camp-victims">${victimRows||'<span class="ship-empty">жертв нет</span>'}</div>
+    </div>
+  </div>`;
+}
+function detailHtml(o,cardKind){
   const sh=o.ships||{lost:[],used:[]};
   const url=zkUrl(+o.system_id||0);
   const lost=sh.lost||[],used=sh.used||[];
   const lostSum=Number.isFinite(sh.lost_total)?sh.lost_total:lost.reduce((a,t)=>a+(+t.n||0),0);
   const usedSum=Number.isFinite(sh.used_total)?sh.used_total:used.reduce((a,t)=>a+(+t.n||0),0);
-  const isGang=cardKind==='g';
-  const amount=isGang?[['Киллы',o.kills||0],['Пилоты',o.pilots||0],['Ущерб',isk(o.isk)]]:[['Потери',lostSum],['Атака',usedSum],['Ущерб',isk(o.isk)]];
+  const isGang=cardKind==='g',isCamp=cardKind==='c';
+  const amount=isCamp?[['Киллы',o.kills||0],['Пилоты',o.pilots||0],['Ущерб',isk(o.isk)]]:isGang?[['Киллы',o.kills||0],['Пилоты',o.pilots||0],['Ущерб',isk(o.isk)]]:[['Потери',lostSum],['Атака',usedSum],['Ущерб',isk(o.isk)]];
   const rows=[],row=(label,value)=>`<div class="detail-row"><span class="detail-label">${label}</span><span class="detail-value">${value}</span></div>`;
-  if(isGang){
-    const route=routeChain(o.trail);
-    if(route) rows.push(row('Маршрут',`<span class="route-chain">${route}</span>`));
+  if(isCamp){
+    rows.push(row('Удержание',`<b>${durText(o.minutes)}</b> · ${+o.kills||0} ${plural(+o.kills||0,'килл','килла','киллов')} · последний ${esc(o.ago<=0?'только что':`${+o.ago||0} мин назад`)}`));
+  }else if(isGang){
+    const route=routeChain(o.trail),jumps=Math.max(0,gangPath(o.trail).length-1);
+    if(route) rows.push(row('Маршрут',`<span class="route-chain">${route}</span>${jumps>1?` · <b>${jumps}</b> ${plural(jumps,'прыжок','прыжка','прыжков')} по вратам`:''}`));
   }else{
     const bars=o.bars||[],recent5=lastBarsSum(bars,5),prev5=lastBarsSum(bars,5,5);
     rows.push(row('Активность',`<b>${recent5}</b> ${plural(recent5,'потеря','потери','потерь')} за 5 мин · <b>${recent5+prev5}</b> за 10 мин · идёт ${durText(o.minutes)}`));
   }
+  const rt=battleRoute(o.system_id);
+  if(rt&&rt.jumps>0) rows.push(row('Маршрут',`<b>${rt.jumps}</b> ${plural(rt.jumps,'прыжок','прыжка','прыжков')} ${routeFromText(rt.from)} · <a href="${esc(dotlanRouteUrl(rt.from,rt.to))}" target="_blank" rel="noopener noreferrer">Dotlan ↗</a><br><span class="route-mini">${esc(routeText(rt.path))}</span>`));
+  else if(rt) rows.push(row('Маршрут',`<b>вы здесь</b> · ${routeFromText(rt.from)}`));
   const alliances=o.alliances||[];
   if(alliances.length) rows.push(row('Альянсы',allianceLinks(alliances)));
-  return `<div class="card-more"><div class="card-more-in"><div class="card-stats">${amount.map(([l,v])=>`<div><span>${l}</span><b>${esc(v)}</b></div>`).join('')}</div>${battleReport(o)}${rows.length?`<div class="card-detail">${rows.join('')}</div>`:''}<div class="card-links"><a class="zk-link" href="${url}" target="_blank" rel="noopener noreferrer">Открыть на zKillboard ↗</a><span class="card-hint">клик по названию — zKillboard</span></div></div></div>`;
+  if(o.ended) rows.push(row('Завершён',esc(relAgo(Date.now()/1000-(+o.ended||0)))));
+  const report=isCamp?campCompositionHtml(o):battleReport(o);
+  return `<div class="card-stats">${amount.map(([l,v])=>`<div><span>${l}</span><b>${esc(v)}</b></div>`).join('')}</div>${report}${rows.length?`<div class="card-detail">${rows.join('')}</div>`:''}<div class="card-links"><a class="zk-link" href="${url}" target="_blank" rel="noopener noreferrer">Открыть на zKillboard ↗</a><button type="button" class="ghost-btn card-share" data-share-system="${+o.system_id||0}">Поделиться</button><span class="card-hint">клик по названию — zKillboard</span></div>`;
+}
+function cardMore(o,cardKind){
+  return `<div class="card-more"><div class="card-more-in">${detailHtml(o,cardKind)}</div></div>`;
+}
+function cardSideChips(o){
+  const sides=((o.ships||{}).battle_sides||[]);
+  if(sides.length<2) return '';
+  return `<span class="card-sides" aria-label="Стороны боя">${sides.map((side,idx)=>`<span class="card-side" data-side="${idx%4}" title="${esc(side.name||'Без альянса')}"><i>${idx+1}</i><span>${esc(side.name||'Без альянса')}</span></span>`).join('')}</span>`;
+}
+function eventSummary(o,isGang){
+  if(eventKind(o)==='c'){
+    const ago=o.ago<=0?'только что':`${+o.ago||0} мин назад`;
+    const span=o.minutes>0?`удержание ${durText(o.minutes)}`:'';
+    const top=topShipText((o.ships||{}).used,3);
+    const victims=(o.victims||[]).slice(0,3).map(v=>v.name).filter(Boolean);
+    const facts=[span,ago];
+    if(top) facts.push(`флот: ${esc(top)}`);
+    if(victims.length) facts.push(`жертвы: ${esc(victims.join(', '))}${(o.victims||[]).length>3?'…':''}`);
+    return {
+      meta:`<span><b>${+o.pilots||0}</b> ${plural(+o.pilots||0,'пилот','пилота','пилотов')}</span><span><b>${+o.kills||0}</b> ${plural(+o.kills||0,'килл','килла','киллов')}</span><span><b>${isk(o.isk)}</b> ISK</span><span class="trend">${esc(ago)}</span>`,
+      sub:`<span class="card-allies">${allies(o.alliances)||'&nbsp;'}</span><span class="trail-count">кемп</span>`,
+      facts:facts.map(x=>`<span>${x}</span>`).join('')
+    };
+  }
+  if(isGang){
+    const ago=o.ago<=0?'только что':o.ago+' мин назад';
+    const trail=o.trail&&o.trail.length>1?`${o.trail.length} ${plural(o.trail.length,'система','системы','систем')}`:'';
+    const facts=[],route=routeText(o.trail),top=topShipText((o.ships||{}).lost,2);
+    if(route) facts.push(`маршрут: ${esc(route)}`);
+    if(top) facts.push(`топ потерь: ${esc(top)}`);
+    if(!facts.length) facts.push(`${trail||'в одной системе'} · ${ago}`);
+    return {
+      meta:`<span><b>${o.pilots}</b> ${plural(o.pilots,'пилот','пилота','пилотов')}</span><span><b>${o.kills}</b> ${plural(o.kills,'килл','килла','киллов')}</span><span><b>${isk(o.isk)}</b> ISK</span><span class="trend">${ago}</span>`,
+      sub:`${cardSideChips(o)||`<span class="card-allies">${allies(o.alliances)||'&nbsp;'}</span>`}<span class="trail-count">${trail}</span>`,
+      facts:facts.map(x=>`<span>${x}</span>`).join('')
+    };
+  }
+  const bars=o.bars||[],mx=Math.max(1,...bars);
+  const spark=bars.map(v=>`<i data-spark="${Math.max(8,Math.round(v/mx*100))}"></i>`).join('');
+  const tr=o.trend>2?['up','разгорается']:o.trend<-2?['down','затухает']:['','идёт ровно'];
+  const recent5=lastBarsSum(bars,5),top=topShipText((o.ships||{}).lost,2);
+  const facts=[`идёт ${durText(o.minutes)}`,`за 5 мин: <b>${recent5}</b> ${plural(recent5,'потеря','потери','потерь')}`];
+  if(top) facts.push(`топ потерь: ${esc(top)}`);
+  return {
+    meta:`<span><b>${o.pilots}</b> ${plural(o.pilots,'пилот','пилота','пилотов')}</span><span><b>${o.kills}</b> ${plural(o.kills,'потеря','потери','потерь')}</span><span><b>${isk(o.isk)}</b> ISK</span><span class="trend ${tr[0]}">${tr[1]}</span>`,
+    sub:`${cardSideChips(o)||`<span class="card-allies">${allies(o.alliances)||'&nbsp;'}</span>`}<span class="spark" aria-hidden="true">${spark}</span>`,
+    facts:facts.map(x=>`<span>${x}</span>`).join('')
+  };
 }
 function cardFight(f){
-  const sid=+f.system_id||0,s=info(sid),bars=f.bars||[],mx=Math.max(1,...bars);
-  const spark=bars.map(v=>`<i data-spark="${Math.max(8,Math.round(v/mx*100))}"></i>`).join('');
-  const tr=f.trend>2?['up','разгорается']:f.trend<-2?['down','затухает']:['','идёт ровно'];
+  const sid=+f.system_id||0,s=info(sid);
   const key='f'+sid,sel=selected===sid,open=expandedKey===key;
-  const recent5=lastBarsSum(bars,5),top=topShipText((f.ships||{}).lost,2);
-  const facts=[`идёт ${durText(f.minutes)}`,`за 5 мин: <b>${recent5}</b> ${plural(recent5,'потеря','потери','потерь')}`];
-  if(top) facts.push(`топ потерь: ${esc(top)}`);
+  const sm=eventSummary(f,false);
   return `<div class="card${sel?' is-selected':''}${open?' is-open':''}" role="button" tabindex="0" aria-expanded="${open}" aria-pressed="${sel}" data-id="${sid}" data-key="${key}">
     <span class="card-head"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><a class="card-name card-zk" href="${zkUrl(sid)}" target="_blank" rel="noopener noreferrer" title="Открыть ${esc(s.name)} на zKillboard">${esc(s.name)}</a><span class="card-region">${esc(s.region||'')}</span><span class="card-caret" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span></span>
-    <span class="card-meta"><span><b>${f.pilots}</b> ${plural(f.pilots,'пилот','пилота','пилотов')}</span><span><b>${f.kills}</b> ${plural(f.kills,'потеря','потери','потерь')}</span><span><b>${isk(f.isk)}</b> ISK</span><span class="trend ${tr[0]}">${tr[1]}</span></span>
-    <span class="card-sub"><span class="card-allies">${allies(f.alliances)||'&nbsp;'}</span><span class="spark" aria-hidden="true">${spark}</span></span>
-    <span class="card-facts">${facts.map(x=>`<span>${x}</span>`).join('')}</span>
+    <span class="card-meta">${sm.meta}</span>
+    <span class="card-sub">${sm.sub}</span>
+    <span class="card-facts">${sm.facts}</span>
     ${cardMore(f,'f')}
   </div>`;
 }
 function cardGang(q){
   const sid=+q.system_id||0,s=info(sid);
-  const ago=q.ago<=0?'только что':q.ago+' мин назад';
-  const trail=q.trail&&q.trail.length>1?`${q.trail.length} ${plural(q.trail.length,'система','системы','систем')}`:'';
   const key='g'+sid,sel=selected===sid,open=expandedKey===key;
-  const facts=[],route=routeText(q.trail),top=topShipText((q.ships||{}).lost,2);
-  if(route) facts.push(`маршрут: ${esc(route)}`);
-  if(top) facts.push(`топ потерь: ${esc(top)}`);
-  if(!facts.length) facts.push(`${trail||'в одной системе'} · ${ago}`);
+  const sm=eventSummary(q,true);
   return `<div class="card gang${sel?' is-selected':''}${open?' is-open':''}" role="button" tabindex="0" aria-expanded="${open}" aria-pressed="${sel}" data-id="${sid}" data-key="${key}">
     <span class="card-head"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><a class="card-name card-zk" href="${zkUrl(sid)}" target="_blank" rel="noopener noreferrer" title="Открыть ${esc(s.name)} на zKillboard">${esc(s.name)}</a><span class="card-region">${esc(s.region||'')}</span><span class="card-caret" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span></span>
-    <span class="card-meta"><span><b>${q.pilots}</b> ${plural(q.pilots,'пилот','пилота','пилотов')}</span><span><b>${q.kills}</b> ${plural(q.kills,'килл','килла','киллов')}</span><span><b>${isk(q.isk)}</b> ISK</span><span class="trend">${ago}</span></span>
-    <span class="card-sub"><span class="card-allies">${allies(q.alliances)||'&nbsp;'}</span><span class="trail-count">${trail}</span></span>
-    <span class="card-facts">${facts.map(x=>`<span>${x}</span>`).join('')}</span>
+    <span class="card-meta">${sm.meta}</span>
+    <span class="card-sub">${sm.sub}</span>
+    <span class="card-facts">${sm.facts}</span>
     ${cardMore(q,'g')}
   </div>`;
 }
+function cardCamp(c){
+  const sid=+c.system_id||0,s=info(sid);
+  const key='c'+sid,sel=selected===sid,open=expandedKey===key;
+  const sm=eventSummary(c,false);
+  return `<div class="card camp${sel?' is-selected':''}${open?' is-open':''}" role="button" tabindex="0" aria-expanded="${open}" aria-pressed="${sel}" data-id="${sid}" data-key="${key}">
+    <span class="card-head"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><a class="card-name card-zk" href="${zkUrl(sid)}" target="_blank" rel="noopener noreferrer" title="Открыть ${esc(s.name)} на zKillboard">${esc(s.name)}</a><span class="camp-tag">кемп</span><span class="card-region">${esc(s.region||'')}</span><span class="card-caret" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span></span>
+    <span class="card-meta">${sm.meta}</span>
+    <span class="card-sub">${sm.sub}</span>
+    <span class="card-facts">${sm.facts}</span>
+    ${cardMore(c,'c')}
+  </div>`;
+}
+function cardEnded(f,idx){
+  const sid=+f.system_id||0,s=info(sid);
+  const key='e'+sid+'-'+Math.round(+f.ended||0)+'-'+idx,sel=selected===sid,open=expandedKey===key;
+  const sm=eventSummary(f,false);
+  const endedTxt=relAgo(Date.now()/1000-(+f.ended||0));
+  return `<div class="card card-history${sel?' is-selected':''}${open?' is-open':''}" role="button" tabindex="0" aria-expanded="${open}" aria-pressed="${sel}" data-id="${sid}" data-key="${key}">
+    <span class="card-head"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><a class="card-name card-zk" href="${zkUrl(sid)}" target="_blank" rel="noopener noreferrer" title="Открыть ${esc(s.name)} на zKillboard">${esc(s.name)}</a><span class="card-region">${esc(s.region||'')}</span><span class="card-caret" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span></span>
+    <span class="card-meta">${sm.meta}</span>
+    <span class="card-sub">${sm.sub}</span>
+    <span class="card-facts">${sm.facts}<span>завершён ${endedTxt}</span></span>
+    ${cardMore(f,'f')}
+  </div>`;
+}
+let tickerBase=[],tickerNews=[],tickerKey='',newsLoaded=false,newsBusy=false,newsAgain=false;
+const tickerEl=$('ticker'),tickerGroup=$('tickerGroup'),tickerGroupClone=$('tickerGroupClone');
+const NEWS_CATS={news:'Новости','patch-notes':'Патчноуты',community:'Сообщество'};
+let newsCat='news';
+try{const saved=localStorage.getItem('zames-news-category');if(NEWS_CATS[saved]) newsCat=saved}catch(e){}
+function syncNewsTabs(){document.querySelectorAll('[data-news-cat]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.newsCat===newsCat)))}
+document.querySelectorAll('[data-news-cat]').forEach(b=>b.addEventListener('click',()=>{
+  const cat=b.dataset.newsCat;if(!NEWS_CATS[cat]||cat===newsCat) return;
+  newsCat=cat;try{localStorage.setItem('zames-news-category',cat)}catch(e){}
+  syncNewsTabs();newsLoaded=false;loadNews();
+}));
+function tickerItemHtml(it){
+  const key=`<b class="tick-key">${esc(it.key)}</b>`;
+  if(it.href) return `<a class="ticker-item" href="${esc(it.href)}" target="_blank" rel="noopener noreferrer">${key}<span>${esc(it.text)} ↗</span></a>`;
+  return `<span class="ticker-item">${key}<span>${esc(it.text)}</span></span>`;
+}
+function renderTicker(){
+  const items=tickerBase.concat(tickerNews);
+  if(!items.length) return;
+  const html=items.map(tickerItemHtml).join('');
+  if(html===tickerKey) return;
+  tickerKey=html;
+  tickerGroup.innerHTML=html;
+  tickerGroupClone.innerHTML=html;
+  tickerEl.hidden=false;
+  const track=tickerGroup.parentElement;
+  if(track){const w=Math.max(tickerGroup.scrollWidth||0,tickerGroup.getBoundingClientRect().width||0);track.style.animationDuration=Math.max(48,Math.ceil(w/42))+'s'}
+}
+async function loadNews(){
+  if(newsBusy){newsAgain=true;return}
+  newsBusy=true;
+  const cat=newsCat;
+  try{
+    const r=await fetch('api/news?category='+encodeURIComponent(cat));
+    if(!r.ok) throw new Error('news '+r.status);
+    const d=await r.json(),items=Array.isArray(d.items)?d.items:[];
+    const label=NEWS_CATS[cat]||'EVE News';
+    const next=items.slice(0,4).map(it=>({key:label,text:String(it&&it.title||''),href:String(it&&it.link||'')}))
+      .filter(it=>it.text&&/^https?:\/\//.test(it.href));
+    if(!next.length) throw new Error('news empty');
+    if(cat===newsCat){tickerNews=next;newsLoaded=true}else newsAgain=true;
+  }catch(e){
+    if(cat===newsCat&&!newsLoaded&&!tickerNews.length) tickerNews=[{key:NEWS_CATS[cat]||'EVE Online',text:'Новости и патчноуты на eveonline.com',href:'https://www.eveonline.com/news'}];
+  }finally{
+    newsBusy=false;renderTicker();
+    if(newsAgain){newsAgain=false;loadNews()}
+  }
+}
+function syncTopbarHeight(){
+  const bar=document.querySelector('.topbar');if(!bar) return;
+  document.documentElement.style.setProperty('--topbar-h',Math.max(1,Math.round(bar.getBoundingClientRect().height))+'px');
+  renderMapPopPos();
+}
+function syncFilterA11y(){
+  const mobile=window.matchMedia&&matchMedia('(max-width:760px)').matches;
+  filterPanel.setAttribute('aria-modal',String(!!(mobile&&filterOpen)));
+  for(const el of [document.querySelector('.topbar'),document.querySelector('.workspace')]) if(el) el.inert=filterOpen&&!!mobile;
+}
 function panel(){
   syncFilterUi();
+  renderShipOptions();
   document.querySelectorAll('[data-kind]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.kind===kind));
   document.querySelectorAll('[data-sec]').forEach(b=>{const v=b.dataset.sec;b.setAttribute('aria-pressed',v==='all'?String(secSet.size===0):String(secSet.has(v)))});
   const fights=kind==='gang'?[]:(st.active||[]).filter(f=>eventOk(f));
   const gangs=kind==='fight'?[]:(st.gangs||[]).filter(q=>eventOk(q));
+  const camps=kind==='all'?(st.camps||[]).filter(c=>eventOk(c)):[];
   const heatOk=kind==='gang'?[]:(heatList()||[]).filter(h=>ok(h[0]));
   const kills=heatOk.reduce((a,b)=>a+b[1],0);
   setStat('statFights',fights.length);
   setStat('statGangs',gangs.length);
+  setStat('statCamps',camps.length);
   setStat('statKills',kills);
-  $('statFightsLabel').textContent=plural(fights.length,'крупный бой','крупных боя','крупных боёв');
-  $('statGangsLabel').textContent=plural(gangs.length,'ганг рядом','ганга рядом','гангов рядом');
   const per=periodShort(adv.heat);
-  $('statKillsLabel').textContent=`${plural(kills,'потеря','потери','потерь')} / ${per}`;
   const scope=filterActive()?`в радиусе ${radius} ${plural(radius,'прыжка','прыжков','прыжков')} от ${info(origin).name}`:'на всей карте';
+  const scopeShort=filterActive()?`≤ ${radius} пр. от ${info(origin).name}`:'вся карта';
+  $('statFightsLabel').textContent='Крупные бои';
+  $('statGangsLabel').textContent='Ганги рядом';
+  $('statCampsLabel').textContent='Кемпы';
+  $('statKillsLabel').textContent=`Потери за ${per}`;
+  const scopeEl=$('statsScope');
+  if(scopeEl){scopeEl.textContent=scopeShort;scopeEl.title=scope}
   $('statFightsLabel').title=`Крупные бои ${scope}`;
   $('statGangsLabel').title=`Ганги ${scope}`;
+  $('statCampsLabel').title=`Кемпы: 2+ общих атакующих и 2+ килла за 10 минут ${scope}`;
   $('statKillsLabel').title=`Потери за ${per} ${scope}`;
-  const chunks=[];
+  const chunks=[];let hotText='',gangText='',campText='';
   if(kind!=='gang'){
     const reg={};
     for(const [id,n] of heatOk){const r=info(id).region||'вне карты';reg[r]=(reg[r]||0)+n}
     const wh=Object.entries(reg).filter(([r])=>isWormholeRegion(r)).reduce((a,[,n])=>a+n,0);
-    const top=Object.entries(reg).filter(([r])=>!isWormholeRegion(r)).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([r,n])=>`${esc(r)} (${n})`);
+    const top=Object.entries(reg).filter(([r])=>!isWormholeRegion(r)).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([r,n])=>`${r} (${n})`);
     if(wh>0) top.push(`Червоточины (${wh})`);
-    if(top.length) chunks.push(`Горячие регионы: ${top.join(' · ')}`);
+    if(top.length){hotText=top.join(' · ');chunks.push(`Горячие регионы: ${hotText}`)}
   }
   if(kind!=='fight'&&gangs.length){
     const gr={};let gwh=0;
@@ -558,40 +1035,96 @@ function panel(){
       const r=info(q.system_id).region||'вне карты';
       if(isWormholeRegion(r)) gwh++; else gr[r]=(gr[r]||0)+1;
     }
-    const gtop=Object.entries(gr).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([r,n])=>`${esc(r)} (${n})`);
+    const gtop=Object.entries(gr).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([r,n])=>`${r} (${n})`);
     if(gwh>0) gtop.push(`Червоточины (${gwh})`);
-    if(gtop.length) chunks.push(`Ганги: ${gtop.join(' · ')}`);
+    if(gtop.length){gangText=gtop.join(' · ');chunks.push(`Ганги: ${gangText}`)}
   }
-  $('sum').textContent=chunks.length?chunks.join(' · '):(kind==='gang'?'Пока тихо — гангов нет.':kind==='fight'?'Пока тихо — крупных боёв нет.':'Пока тихо — крупных боёв и гангов нет.');
+  if(kind==='all'&&camps.length){
+    const cr={};let cwh=0;
+    for(const c of camps){
+      const r=info(c.system_id).region||'вне карты';
+      if(isWormholeRegion(r)) cwh++; else cr[r]=(cr[r]||0)+1;
+    }
+    const ctop=Object.entries(cr).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([r,n])=>`${r} (${n})`);
+    if(cwh>0) ctop.push(`Червоточины (${cwh})`);
+    if(ctop.length){campText=ctop.join(' · ');chunks.push(`Кемпы: ${campText}`)}
+  }
+  $('sum').textContent=chunks.length?chunks.join(' · '):(kind==='gang'?'Пока тихо — гангов нет.':kind==='fight'?'Пока тихо — крупных боёв нет.':'Пока тихо — крупных боёв, гангов и кемпов нет.');
+  const tickItems=[];
+  if(!st.loaded) tickItems.push({key:'Сводка',text:'загружаю данные карты и ленты…'});
+  else{
+    const fs=fights.length,gs=gangs.length,cs=camps.length;
+    tickItems.push({key:'Сводка',text:`${scopeShort}: ${fs} ${plural(fs,'крупный бой','крупных боя','крупных боёв')} · ${gs} ${plural(gs,'ганг','ганга','гангов')} · ${cs} ${plural(cs,'кемп','кемпа','кемпов')} · ${kills} ${plural(kills,'потеря','потери','потерь')} за ${per}`});
+    const fsum=filterSummaryText();
+    if(fsum) tickItems.push({key:'Фильтр',text:fsum});
+    const topFights=fights.slice().sort((a,b)=>(+b.isk||0)-(+a.isk||0)||(+b.kills||0)-(+a.kills||0)).slice(0,2);
+    for(const f of topFights){
+      const s=info(f.system_id),sides=((f.ships||{}).battle_sides||[]).length;
+      const txt=`${s.name} (${s.region||'—'}) · ${+f.pilots||0} ${plural(+f.pilots||0,'пилот','пилота','пилотов')} · ${+f.kills||0} ${plural(+f.kills||0,'потеря','потери','потерь')} · ${isk(f.isk)} ISK${sides>=2?' · сторон: '+sides:''} · идёт ${durText(f.minutes)}`;
+      tickItems.push({key:'Бой',text:txt,href:zkUrl(f.system_id)});
+    }
+    const topGangs=gangs.slice().sort((a,b)=>(+b.isk||0)-(+a.isk||0)||(+b.kills||0)-(+a.kills||0)).slice(0,2);
+    for(const q of topGangs){
+      const s=info(q.system_id),route=routeText(q.trail),ago=q.ago<=0?'только что':`${+q.ago||0} мин назад`;
+      const txt=`${s.name} (${s.region||'—'}) · ${+q.pilots||0} ${plural(+q.pilots||0,'пилот','пилота','пилотов')} · ${+q.kills||0} ${plural(+q.kills||0,'килл','килла','киллов')} · ${isk(q.isk)} ISK${route?' · '+route:''} · ${ago}`;
+      tickItems.push({key:'Ганг',text:txt,href:zkUrl(q.system_id)});
+    }
+    const topCamps=camps.slice().sort((a,b)=>(+b.kills||0)-(+a.kills||0)||(+b.isk||0)-(+a.isk||0)).slice(0,2);
+    for(const c of topCamps){
+      const s=info(c.system_id),ago=c.ago<=0?'только что':`${+c.ago||0} мин назад`;
+      const txt=`${s.name} (${s.region||'—'}) · ${+c.pilots||0} ${plural(+c.pilots||0,'пилот','пилота','пилотов')} · ${+c.kills||0} ${plural(+c.kills||0,'килл','килла','киллов')} · ${isk(c.isk)} ISK${c.minutes>0?' · удержание '+durText(c.minutes):''} · ${ago}`;
+      tickItems.push({key:'Кемп',text:txt,href:zkUrl(c.system_id)});
+    }
+    const eventRestricted=!!(adv.pilots||adv.kills||adv.isk||adv.ally.trim()||adv.ship.trim());
+    const tickerHeat=eventRestricted?heatOk.filter(h=>fights.some(f=>+f.system_id===+h[0])||gangs.some(q=>+q.system_id===+h[0])||camps.some(c=>+c.system_id===+h[0])):heatOk;
+    const topSys=tickerHeat.slice().sort((a,b)=>(+b[1]||0)-(+a[1]||0)||(+a[0])-(+b[0])).slice(0,3);
+    for(const h of topSys){
+      const id=+h[0],s=info(id),n=+h[1]||0,last=+h[2]||0;
+      tickItems.push({key:'Система',text:`${s.name} (${s.region||'—'}) · ${n} ${plural(n,'потеря','потери','потерь')} за ${per} · последняя ${relAgo(last*60)}`,href:zkUrl(id)});
+    }
+    if(hotText&&!eventRestricted) tickItems.push({key:'Регионы',text:hotText});
+    if(gangText) tickItems.push({key:'Ганги',text:gangText});
+    if(campText) tickItems.push({key:'Кемпы',text:campText});
+    const syncAt=lastOkAt?` · обновлено ${relAgo((Date.now()-lastOkAt)/1000)}`:'';
+    tickItems.push({key:'Данные',text:`zKillboard · CCP ESI/SDE${st.feed_ok?' · лента на связи':' · лента недоступна'}${syncAt}`});
+  }
+  tickerBase=tickItems;renderTicker();
   renderMapTable();
   let html='',feedCount='загрузка…';
   if(!st.loaded&&st.error) html='<div class="state"><b>Нет связи с сервером</b><span>Повторю запрос автоматически.</span></div>';
   else if(!st.loaded) html='<div class="state">Загружаю данные ленты…</div>';
   else{
-    const feedFights=(st.active||[]).filter(o=>!darkExcluded||!o.dark),feedGangs=(st.gangs||[]).filter(o=>!darkExcluded||!o.dark);
-    const total=feedFights.length+feedGangs.length;
-    feedCount=`${total} ${plural(total,'событие','события','событий')}`;
+    const feedFights=(st.active||[]).filter(o=>(!darkExcluded||!o.dark)&&inFeed(o)),feedGangs=(st.gangs||[]).filter(o=>(!darkExcluded||!o.dark)&&inFeed(o));
+    const feedCamps=showCamps?(st.camps||[]).filter(o=>(!darkExcluded||!o.dark)&&inFeed(o)):[];
+    const history=(st.ended||[]).filter(o=>(!darkExcluded||!o.dark)&&inFeed(o)).sort((a,b)=>(+b.ended||0)-(+a.ended||0));
+    const total=feedMode==='history'?history.length:feedFights.length+feedGangs.length+feedCamps.length;
+    feedCount=feedMode==='history'?`${total} ${plural(total,'завершённый бой','завершённых боя','завершённых боёв')}`:`${total} ${plural(total,'событие','события','событий')}`;
     if(st.cached) feedCount+=' · сохранено';
-    if(feedFights.length||feedGangs.length){
-      const sections=feedFights.length&&feedGangs.length;
+    if(feedMode==='history'){
+      html=history.length?'<div class="list-sec">Завершённые бои</div>'+history.map(cardEnded).join(''):'<div class="state"><b>История пока пуста</b><span>Завершённые крупные бои появятся здесь и сохранятся в кэше сервера.</span></div>';
+    }else if(feedFights.length||feedGangs.length||feedCamps.length){
+      const sections=[feedFights.length,feedGangs.length,feedCamps.length].filter(Boolean).length>1;
       html+=(feedFights.length?(sections?'<div class="list-sec">Бои</div>':'')+feedFights.map(cardFight).join(''):'')+
-            (feedGangs.length?(sections?'<div class="list-sec">Ганги</div>':'')+feedGangs.map(cardGang).join(''):'');
+            (feedGangs.length?(sections?'<div class="list-sec">Ганги</div>':'')+feedGangs.map(cardGang).join(''):'')+
+            (feedCamps.length?(sections?'<div class="list-sec">Кемпы</div>':'')+feedCamps.map(cardCamp).join(''):'');
     }else{
       const gr=st.gang_rule||[3,40];
-      html+=`<div class="state"><b>Пока тихо</b><span>Бой — от ${st.rule[0]} потерь и ${st.rule[1]} пилотов за ${st.window||15} минут.<br>Ганг — ${gr[0]}–${gr[1]} пилотов с общими киллами за ${st.gang_window||30} минут.</span></div>`;
+      html+=`<div class="state"><b>Пока тихо</b><span>Бой — от ${st.rule[0]} потерь и ${st.rule[1]} пилотов за ${st.window||15} минут.<br>Ганг — ${gr[0]}–${gr[1]} пилотов с общими киллами за ${st.gang_window||30} минут.<br>Кемп — 2+ общих атакующих и 2+ килла в одной системе за 10 минут.</span></div>`;
     }
+    const hc=$('historyCount');if(hc) hc.textContent=String(history.length);
   }
   const feedEl=$('feedCount');
-  if(feedEl){feedEl.textContent=feedCount;feedEl.title='Лента всегда показывает все активные бои и ганги; фильтры влияют на карту и сводку.'}
+  document.querySelectorAll('[data-feed-mode]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.feedMode===feedMode)));
+  if(feedEl){feedEl.textContent=feedCount;feedEl.title=feedMode==='history'?'Завершённые бои из кэша сервера; червоточины скрыты, если не включён фильтр.':'Активные бои, ганги и кемпы; червоточины скрыты, если не включён фильтр.'}
   const list=$('list'),ae=document.activeElement;
   const focusId=ae&&ae.classList&&ae.classList.contains('card')&&list.contains(ae)?ae.dataset.id:null;
   const scrollTop=list.scrollTop;
   list.innerHTML=html;
-  list.querySelectorAll('.spark i[data-spark]').forEach(el=>{el.style.height=el.dataset.spark+'%';el.removeAttribute('data-spark')});
+  applySparks(list);
   const cards=[...list.querySelectorAll('.card')],keys=new Set();
   let freshIdx=0;
   for(const el of cards){
-    const key=(el.classList.contains('gang')?'g':'f')+el.dataset.id;
+    const key=(el.classList.contains('gang')?'g':el.classList.contains('camp')?'c':'f')+el.dataset.id;
     keys.add(key);
     if(!seenCards.has(key)){el.classList.add('card-in');el.style.animationDelay=Math.min(freshIdx++,10)*24+'ms'}
   }
@@ -635,6 +1168,10 @@ function setStat(id,value){
   const el=$(id),s=String(value);
   if(el.textContent!==s){el.textContent=s;if(!reduceMotion()){el.classList.remove('bump');void el.offsetWidth;el.classList.add('bump')}}
 }
+function applySparks(root){
+  if(!root) return;
+  root.querySelectorAll('.spark i[data-spark]').forEach(el=>{el.style.height=el.dataset.spark+'%';el.removeAttribute('data-spark')});
+}
 function renderRegionOptions(){
   const sel=$('fRegion');if(!sel) return;
   const names=new Set();
@@ -654,6 +1191,23 @@ function syncAdvLabels(){
   if($('oIsk')) $('oIsk').textContent=ISK_LABELS[Math.max(0,ISK_OPTS.indexOf(adv.isk||0))]||ISK_LABELS[0];
   if($('oPeriod')) $('oPeriod').textContent=periodShort(adv.heat);
 }
+let shipOptionsSig='';
+function addShipsTo(set,o){
+  const sh=(o&&o.ships)||{},lists=[sh.lost,sh.used];
+  for(const side of sh.battle_sides||[]) lists.push(side.ships_lost,side.ships_used);
+  for(const list of lists) for(const t of list||[]){const name=String((t&&t.name)||'').trim();if(name) set.add(name)}
+}
+function renderShipOptions(){
+  const sel=$('fShip');if(!sel) return;
+  const names=new Set();if(adv.ship) names.add(adv.ship);
+  for(const o of [...(st.active||[]),...(st.gangs||[]),...(st.camps||[]),...(st.ended||[])]) addShipsTo(names,o);
+  const arr=[...names].sort((a,b)=>a.localeCompare(b,'ru')),sig=arr.join('\x1f');
+  if(sig!==shipOptionsSig){
+    shipOptionsSig=sig;
+    sel.innerHTML='<option value="">любой</option>'+arr.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  }
+  sel.value=adv.ship;
+}
 function syncAdvInputs(){
   const fp=$('fPilots'),fk=$('fKills'),fi=$('fIsk'),fpe=$('fPeriod');
   if(fp){fp.value=String(adv.pilots||0);rangeFill(fp)}
@@ -661,7 +1215,9 @@ function syncAdvInputs(){
   if(fi){fi.value=String(Math.max(0,ISK_OPTS.indexOf(adv.isk||0)));rangeFill(fi)}
   if(fpe){fpe.value=String(Math.max(0,HEAT_MIN.indexOf(adv.heat||30)));rangeFill(fpe)}
   if($('fAlly')) $('fAlly').value=adv.ally;
-  syncAdvLabels();renderRegionOptions();
+  const fw=$('fWorms');if(fw) fw.checked=showWorms;
+  const fc=$('fCamps');if(fc) fc.checked=showCamps;
+  syncAdvLabels();renderRegionOptions();renderShipOptions();
 }
 function syncFilterUi(){
   const n=activeFilterCount(),badge=$('filterCount');
@@ -744,9 +1300,9 @@ function applyRadius(){
 }
 function clearFilter(){
   origin=null;radius=0;dist=null;selected=null;search.value='';radiusEl.value='0';hideSuggest();
-  darkExcluded=true;
+  darkExcluded=true;showWorms=false;showCamps=true;
   kind='all';secSet.clear();
-  adv.pilots=0;adv.kills=0;adv.isk=0;adv.region='';adv.ally='';adv.heat=30;
+  adv.pilots=0;adv.kills=0;adv.isk=0;adv.region='';adv.ally='';adv.ship='';adv.heat=30;
   syncAdvInputs();
   updateOriginChip();panel();requestDraw();syncUrl();
 }
@@ -765,6 +1321,9 @@ function syncUrl(){
   if((adv.heat||30)!==30) q.set('hr',String(adv.heat));
   if(adv.region) q.set('rg',adv.region);
   if(adv.ally.trim()) q.set('al',adv.ally.trim());
+  if(adv.ship.trim()) q.set('sh',adv.ship.trim());
+  if(showWorms) q.set('wh','1');
+  if(!showCamps) q.set('cp','0');
   const qs=q.toString();
   try{history.replaceState(null,'',location.pathname+(qs?'?'+qs:''))}catch(e){}
 }
@@ -781,6 +1340,9 @@ function applyUrlState(){
   const hr=parseInt(initialParams.hr,10);adv.heat=HEAT_MIN.includes(hr)?hr:30;
   adv.region=initialParams.rg||'';
   adv.ally=String(initialParams.al||'').slice(0,60);
+  adv.ship=String(initialParams.sh||'').slice(0,80);
+  showWorms=initialParams.wh==='1';
+  showCamps=initialParams.cp!=='0';
   syncAdvInputs();
   const r=parseInt(initialParams.r,10);
   radius=Number.isFinite(r)&&r>0?Math.min(60,r):0;
@@ -789,35 +1351,142 @@ function applyUrlState(){
   if(Number.isFinite(o)&&sys.has(o)){origin=o;const s=sys.get(o);search.value=s.name}
   const sid=parseInt(initialParams.s,10);
   if(Number.isFinite(sid)&&sys.has(sid)) selected=sid;
+  pendingShare=initialParams.share==='1'&&selected!=null;
   darkExcluded=initialParams.nd!=='1';
-  const hasFilters=!!(!darkExcluded||origin||radius>0||kind!=='all'||secSet.size||adv.pilots||adv.kills||adv.isk||adv.region||adv.ally.trim()||adv.heat!==30);
+  const hasFilters=!!(!darkExcluded||origin||radius>0||kind!=='all'||secSet.size||adv.pilots||adv.kills||adv.isk||adv.region||adv.ally.trim()||adv.ship.trim()||showWorms||!showCamps||adv.heat!==30);
   restoringUrl=false;
   applyRadius();
-  if(hasFilters) setFilterOpen(true,false);
+  if(hasFilters) setFilterOpen(true,false,false);
   syncUrl();panel();requestDraw();
+  openPendingShare();
 }
+function openPendingShare(){
+  if(!pendingShare||selected==null||!st.loaded) return;
+  let card=cardForSelection(selected);
+  if(!card&&(st.ended||[]).some(e=>+e.system_id===selected&&inFeed(e))){feedMode='history';panel();card=cardForSelection(selected)}
+  if(card){pendingShare=false;selectCard(selected,true);flyTo(selected)}
+  else pendingShare=false;
+}
+const PRESET_KEY='zames-filter-presets-v1',PRESET_MAX=8;
+function normalizeFilters(f){
+  f=f&&typeof f==='object'?f:{};
+  const a=f.adv&&typeof f.adv==='object'?f.adv:{};
+  const iskOk=[100000000,1000000000,10000000000,100000000000].includes(+a.isk)?+a.isk:0;
+  const heat=HEAT_MIN.includes(+a.heat)?+a.heat:30;
+  const o=parseInt(f.origin,10),r=parseInt(f.radius,10);
+  return {
+    kind:['all','fight','gang'].includes(f.kind)?f.kind:'all',
+    sec:(Array.isArray(f.sec)?f.sec:[]).filter(x=>['high','low','null'].includes(x)),
+    darkExcluded:f.darkExcluded!==false,
+    origin:Number.isFinite(o)&&o>0?o:0,
+    radius:Number.isFinite(r)?clamp(r,0,60):0,
+    showWorms:!!f.showWorms,
+    showCamps:f.showCamps!==false,
+    adv:{
+      pilots:clamp(parseInt(a.pilots,10)||0,0,60),
+      kills:clamp(parseInt(a.kills,10)||0,0,50),
+      isk:iskOk,region:String(a.region||'').slice(0,80),
+      ally:String(a.ally||'').slice(0,60),
+      ship:String(a.ship||'').slice(0,80),
+      heat:heat
+    }
+  };
+}
+function filterSnapshot(){return normalizeFilters({kind,sec:[...secSet],darkExcluded,origin:origin||0,radius,showWorms,showCamps,adv})}
+function loadPresets(){
+  try{
+    const raw=JSON.parse(localStorage.getItem(PRESET_KEY)||'[]');
+    if(!Array.isArray(raw)) return [];
+    return raw.filter(p=>p&&typeof p.name==='string'&&p.name.trim()).slice(0,PRESET_MAX)
+      .map(p=>({name:p.name.trim().slice(0,32),filters:normalizeFilters(p.filters)}));
+  }catch(e){return []}
+}
+function savePresets(list){try{localStorage.setItem(PRESET_KEY,JSON.stringify(list.slice(0,PRESET_MAX)))}catch(e){}}
+function setPresetNote(text){const el=$('presetNote');if(el) el.textContent=text||''}
+function renderPresets(){
+  const list=$('presetList');if(!list) return;
+  const presets=loadPresets();
+  if(!presets.length){list.innerHTML='<span class="preset-empty">Сохранённых наборов пока нет.</span>';return}
+  list.innerHTML=presets.map((p,i)=>`<span class="preset-chip"><button type="button" class="preset-apply" data-preset-apply="${i}" title="Применить пресет ${esc(p.name)}">${esc(p.name)}</button><button type="button" class="preset-del" data-preset-del="${i}" aria-label="Удалить пресет ${esc(p.name)}" title="Удалить">×</button></span>`).join('');
+}
+function savePreset(){
+  const input=$('presetName');if(!input) return;
+  const name=input.value.trim().slice(0,32);
+  if(!name){setPresetNote('Введите название пресета');input.focus();return}
+  const list=loadPresets(),idx=list.findIndex(p=>p.name.toLowerCase()===name.toLowerCase());
+  if(idx>=0) list[idx]={name,filters:filterSnapshot()};
+  else{
+    if(list.length>=PRESET_MAX){setPresetNote(`Можно сохранить не больше ${PRESET_MAX} пресетов`);return}
+    list.push({name,filters:filterSnapshot()});
+  }
+  savePresets(list);input.value='';renderPresets();setPresetNote(`Сохранён пресет «${name}»`);
+}
+function applyFilterState(f){
+  const p=normalizeFilters(f);
+  kind=p.kind;secSet=new Set(p.sec);darkExcluded=p.darkExcluded;showWorms=p.showWorms;showCamps=p.showCamps;
+  Object.assign(adv,p.adv);
+  radius=p.radius;dist=null;
+  if(p.origin&&sys.has(p.origin)){origin=p.origin;search.value=info(p.origin).name;selected=p.origin}
+  else{origin=null;search.value='';selected=null}
+  if(radiusEl) radiusEl.value=String(radius);
+  syncAdvInputs();updateOriginChip();applyRadius();
+}
+function applyPreset(index){
+  const p=loadPresets()[index];if(!p) return;
+  applyFilterState(p.filters);setPresetNote(`Применён пресет «${p.name}»`);panel();requestDraw();syncUrl();
+}
+function deletePreset(index){
+  const list=loadPresets();if(index<0||index>=list.length) return;
+  const name=list[index].name;list.splice(index,1);savePresets(list);renderPresets();setPresetNote(`Удалён пресет «${name}»`);
+}
+
 function renderHelp(){
   const r=st.rule||[10,20],gr=st.gang_rule||[3,40],win=st.window||15,gwin=st.gang_window||30;
-  $('helpBox').innerHTML=`<b>Крупный бой</b> — от ${r[0]} потерь и ${r[1]} пилотов за ${win} мин.<br><b>Ганг</b> — ${gr[0]}–${gr[1]} пилотов с общими киллами за ${gwin} мин.<br>Кольцо — активный бой, его размер растёт с числом потерь; пятно — потери за выбранный период; линия со стрелками — путь ганга.<br>Секьюрити: ≥0,45 — высокий, 0–0,45 — низкий, ≤0 — нулевой.<br>«Рядом» — в выбранном радиусе; без точки отсчёта — вся карта.<br>Фильтры убраны в сворачиваемую панель «Фильтры»: тип, безопасность (можно несколько), радиус, порог пилотов/потерь/ISK, период потерь (от 15 минут до 6 часов), регион и альянс. Они действуют на карту и сводку, а лента боёв всегда показывает все события.<br>Клик по кольцу боя, линии ганга или тепловому пятну на карте открывает карточку прямо на карте; в ленте карточка раскрывает подробности, а название системы и ссылки ведут на zKillboard.`;
+  $('helpBox').innerHTML=`<b>Крупный бой</b> — от ${r[0]} потерь и ${r[1]} пилотов за ${win} мин.<br><b>Ганг</b> — ${gr[0]}–${gr[1]} пилотов с общими киллами за ${gwin} мин.<br>Кольцо — активный бой, его размер растёт с числом потерь; пятно — потери за выбранный период; линия со стрелками — путь ганга по вратам (точки — системы киллов, стрелки движутся к текущей точке).<br>Секьюрити: ≥0,45 — высокий, 0–0,45 — низкий, ≤0 — нулевой.<br>«Рядом» — в выбранном радиусе; без точки отсчёта — вся карта.<br>Фильтры открываются в отдельном боковом меню «Фильтры»: тип, безопасность (можно несколько), радиус, порог пилотов/потерь/ISK, период потерь (от 15 минут до 6 часов), регион, альянс и корабль; червоточины по умолчанию скрыты и включаются галочкой. Пресеты сохраняют текущий набор в браузере. Фильтры действуют на карту и сводку, а лента показывает все видимые события без остальных фильтров.<br>В ленте есть вкладка «История» — завершённые крупные бои с таймлайном активности. Клик по кольцу боя, линии ганга, тепловому пятну или системе на карте открывает подробную карточку и одновременно переключает ленту на этот бой или ганг (при необходимости — на вкладку «Сейчас» или «История») и прокручивает к карточке. В раскрытой карточке сразу показаны стороны боя отдельными карточками: потери, ISK, эффективность, участие в атаке и топ потерь; в свёрнутой строке стороны видны номерными метками. Ниже — вкладки «Флот», «Потери», «Корпорации» и «Аналитика», а также последние киллы системы. Бегущая строка показывает сводку, активные условия фильтра, топ боёв, гангов и горячих систем со ссылками на zKillboard и обновляется вместе с фильтрами. Название системы и ссылки ведут на zKillboard; для боя можно скопировать ссылку или построить маршрут от выбранной системы.`;
 }
 function setHelp(open){
   const box=$('helpBox'),btn=$('helpBtn');
   if(open){setFilterOpen(true);renderHelp()}
   box.hidden=!open;btn.setAttribute('aria-expanded',String(open));
 }
-const filterPanel=$('filterPanel'),filterToggle=$('filterToggle');
-let filterOpen=false;
+const filterPanel=$('filterPanel'),filterToggle=$('filterToggle'),filterScrim=$('filterScrim'),filterClose=$('filterClose'),filterBadge=$('filterBadge');
+let filterOpen=false,filterReturnFocus=null;
 try{filterOpen=localStorage.getItem('zames-filters-open')==='1'}catch(e){}
-function setFilterOpen(open,persist){
-  filterOpen=!!open;
-  filterPanel.hidden=!filterOpen;
+function setFilterOpen(open,persist,focus){
+  const next=!!open,was=filterOpen;
+  if(next&&mapPopId!=null) closeMapPop();
+  if(next&&!was){
+    const ae=document.activeElement;
+    if(ae&&ae!==document.body&&!filterPanel.contains(ae)) filterReturnFocus=ae;
+  }
+  filterOpen=next;
+  filterPanel.classList.toggle('is-open',filterOpen);
+  filterPanel.setAttribute('aria-hidden',String(!filterOpen));
+  filterPanel.toggleAttribute('inert',!filterOpen);
+  if(filterScrim) filterScrim.classList.toggle('is-open',filterOpen);
+  document.body.classList.toggle('filter-open',filterOpen);
   filterToggle.setAttribute('aria-expanded',String(filterOpen));
-  filterToggle.title=filterOpen?'Скрыть фильтры':'Показать фильтры';
+  filterToggle.title=filterOpen?'Закрыть фильтры карты':'Открыть фильтры карты';
+  if(filterBadge) filterBadge.setAttribute('aria-expanded',String(filterOpen));
   if(persist!==false){try{localStorage.setItem('zames-filters-open',filterOpen?'1':'0')}catch(e){}}
-  if(filterOpen){renderRegionOptions();requestDraw()}
+  syncFilterA11y();
+  if(filterOpen){
+    renderRegionOptions();requestDraw();
+    if(!was&&focus!==false&&filterClose){try{filterClose.focus({preventScroll:true})}catch(e){}}
+  }else{
+    if(!$('helpBox').hidden) setHelp(false);
+    if(was){
+      const ret=filterReturnFocus&&filterReturnFocus.isConnected?filterReturnFocus:filterToggle;
+      filterReturnFocus=null;
+      try{ret.focus({preventScroll:true})}catch(e){}
+    }
+  }
 }
 filterToggle.addEventListener('click',()=>setFilterOpen(!filterOpen));
-$('filterDone').addEventListener('click',()=>{setFilterOpen(false);filterToggle.focus()});
+filterClose.addEventListener('click',()=>setFilterOpen(false));
+filterScrim.addEventListener('click',()=>setFilterOpen(false));
+if(filterBadge) filterBadge.addEventListener('click',()=>setFilterOpen(true));
+$('filterDone').addEventListener('click',()=>setFilterOpen(false));
 search.addEventListener('input',()=>{sugIdx=0;renderSuggest()});
 search.addEventListener('keydown',e=>{
   if(e.key==='ArrowDown'||e.key==='ArrowUp'){
@@ -834,6 +1503,20 @@ search.addEventListener('keydown',e=>{
 suggestEl.addEventListener('click',e=>{const b=e.target.closest('[data-sug]');if(b) pickOrigin(b.dataset.sug)});
 radiusEl.addEventListener('input',applyRadius);
 $('clearFilter').addEventListener('click',clearFilter);
+document.querySelectorAll('[data-feed-mode]').forEach(b=>b.addEventListener('click',()=>{
+  const mode=b.dataset.feedMode;if(!['active','history'].includes(mode)||mode===feedMode) return;
+  feedMode=mode;expandedKey=null;panel();
+}));
+$('fShip').addEventListener('change',e=>{adv.ship=e.target.value;panel();requestDraw();syncUrl()});
+$('fWorms').addEventListener('change',e=>{showWorms=!!e.target.checked;panel();requestDraw();syncUrl()});
+$('fCamps').addEventListener('change',e=>{showCamps=!!e.target.checked;panel();requestDraw();syncUrl()});
+$('presetSave').addEventListener('click',savePreset);
+$('presetName').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();savePreset()}});
+$('presetList').addEventListener('click',e=>{
+  const a=e.target.closest('[data-preset-apply]'),d=e.target.closest('[data-preset-del]');
+  if(a){e.stopPropagation();applyPreset(+a.dataset.presetApply)}
+  else if(d){e.stopPropagation();deletePreset(+d.dataset.presetDel)}
+});
 $('fDark').addEventListener('change',e=>{darkExcluded=!!e.target.checked;panel();requestDraw();syncUrl()});
 $('fPilots').addEventListener('input',e=>{adv.pilots=parseInt(e.target.value,10)||0;rangeFill(e.target);syncAdvLabels();panel();requestDraw();syncUrl()});
 $('fKills').addEventListener('input',e=>{adv.kills=parseInt(e.target.value,10)||0;rangeFill(e.target);syncAdvLabels();panel();requestDraw();syncUrl()});
@@ -855,11 +1538,22 @@ document.addEventListener('click',e=>{
   if(!e.target.closest('#helpBox')&&!e.target.closest('#helpBtn')) setHelp(false);
 });
 document.addEventListener('keydown',e=>{
+  if(e.key==='Tab'&&filterOpen&&window.matchMedia&&matchMedia('(max-width:760px)').matches){
+    const f=[...filterPanel.querySelectorAll('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])')].filter(el=>!el.disabled&&!el.hidden&&el.offsetParent!==null);
+    if(f.length){
+      const first=f[0],last=f[f.length-1];
+      if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus()}
+      else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus()}
+      else if(!filterPanel.contains(document.activeElement)){e.preventDefault();first.focus()}
+    }
+    return;
+  }
   if(e.key!=='Escape'||e.defaultPrevented) return;
+  if(statusPopEl&&!statusPopEl.hidden){e.preventDefault();feedPillEl.focus();closeStatus();return}
   if(!suggestEl.hidden){e.preventDefault();hideSuggest(true);return}
-  if(mapPopId!=null){e.preventDefault();closeMapPop();return}
   if(!$('helpBox').hidden){e.preventDefault();setHelp(false);$('helpBtn').focus();return}
   if(filterOpen){e.preventDefault();setFilterOpen(false);filterToggle.focus();return}
+  if(mapPopId!=null){e.preventDefault();closeMapPop();return}
   if(!tip.hidden||hover!=null){e.preventDefault();hover=null;tip.hidden=true;requestDraw();return}
   if(expandedKey){e.preventDefault();expandedKey=null;panel();requestDraw();syncUrl();return}
   if(selected!=null){e.preventDefault();selected=null;panel();requestDraw();syncUrl();return}
@@ -895,7 +1589,7 @@ async function loadMap(){
       if(!am.has(a))am.set(a,[]);am.get(a).push(b);
       if(!am.has(b))am.set(b,[]);am.get(b).push(a);
     }
-    sys=nextSys;gatePts=new Float32Array(flat);adj=am;
+    sys=nextSys;gatePts=new Float32Array(flat);adj=am;pathCache.clear();
     regions=[...regAgg.values()].sort((a,b)=>b.n-a.n).map(r=>({name:r.name,x:r.x/r.n,y:r.y/r.n}));
     renderRegionOptions();
     $('mapState').hidden=true;$('mapState').innerHTML='';
@@ -951,33 +1645,29 @@ function mapPopContent(id){
   if(ev&&darkExcluded&&ev.dark) ev=null;
   const heat=heatFor(id),s=info(id);
   if(!ev&&!heat) return '';
-  const isGang=!!(ev&&Array.isArray(ev.trail));
+  const isGang=!!(ev&&Array.isArray(ev.trail)),isCamp=!!(ev&&eventKind(ev)==='c');
   let body='';
   if(ev){
-    const sh=ev.ships||{},lost=sh.lost||[],used=sh.used||[];
-    if(isGang){
-      const route=routeChain(ev.trail);
-      const ago=ev.ago<=0?'только что':`${ev.ago} мин назад`;
-      body+=`<div class="map-pop-meta"><span><b>${ev.pilots}</b> ${plural(ev.pilots,'пилот','пилота','пилотов')}</span><span><b>${ev.kills}</b> ${plural(ev.kills,'килл','килла','киллов')}</span><span><b>${isk(ev.isk)}</b> ISK</span><span>${ago}</span></div>`;
-      if(route) body+=`<div class="card-detail"><div class="detail-row"><span class="detail-label">Маршрут</span><span class="detail-value"><span class="route-chain">${route}</span></span></div></div>`;
-    }else{
-      const bars=ev.bars||[],recent5=lastBarsSum(bars,5);
-      const tr=ev.trend>2?['up','разгорается']:ev.trend<-2?['down','затухает']:['','идёт ровно'];
-      body+=`<div class="map-pop-meta"><span><b>${ev.pilots}</b> ${plural(ev.pilots,'пилот','пилота','пилотов')}</span><span><b>${ev.kills}</b> ${plural(ev.kills,'потеря','потери','потерь')}</span><span><b>${isk(ev.isk)}</b> ISK</span><span>идёт <b>${durText(ev.minutes)}</b></span></div>`;
-      body+=`<div class="map-pop-meta"><span>за 5 мин: <b>${recent5}</b> ${plural(recent5,'потеря','потери','потерь')}</span><span>${tr[1]}</span></div>`;
-      const all=allianceLinks(ev.alliances||[]);
-      if(all) body+=`<div class="card-detail"><div class="detail-row"><span class="detail-label">Альянсы</span><span class="detail-value">${all}</span></div></div>`;
-    }
-    if((lost&&lost.length)||(used&&used.length)) body+=battleReport(ev);
+    const sm=eventSummary(ev,isGang);
+    body+=`<div class="map-pop-summary"><div class="card-meta">${sm.meta}</div><div class="card-sub">${sm.sub}</div><div class="card-facts">${sm.facts}</div></div>`;
+    body+=`<div class="map-pop-detail">${detailHtml(ev,isCamp?'c':isGang?'g':'f')}</div>`;
   }else{
-    body+=`<p class="map-pop-note">Активного боя или ганга здесь сейчас нет. Потерь за ${periodShort(adv.heat)}: <b>${heat[1]}</b>, последняя — ${heat[2]} мин назад.</p>`;
+    body+=`<p class="map-pop-note">Активного боя, ганга или кемпа здесь сейчас нет. Потерь за ${periodShort(adv.heat)}: <b>${heat[1]}</b>, последняя — ${heat[2]} мин назад.</p>`;
   }
   if(ev&&heat) body+=`<p class="map-pop-note">Потерь за ${periodShort(adv.heat)}: <b>${heat[1]}</b>.</p>`;
-  const actions=`<div class="map-pop-actions">${ev?`<button type="button" class="map-pop-btn primary" data-pop-feed="${id}">Открыть в ленте</button>`:''}<a class="map-pop-btn" href="${zkUrl(id)}" target="_blank" rel="noopener noreferrer">zKillboard ↗</a></div>`;
-  return `<div class="map-pop-head"><div class="map-pop-title"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><b>${esc(s.name)}</b></div><button type="button" class="map-pop-close" data-pop-close aria-label="Закрыть карточку" title="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button></div><p class="map-pop-sub">${esc(s.region||'вне карты')} · безопасность ${esc(secText(s.sec))}</p>${body}${actions}`;
+  const rt=battleRoute(id);
+  const routeBtn=rt&&rt.jumps>0?`<a class="map-pop-btn" href="${esc(dotlanRouteUrl(rt.from,rt.to))}" target="_blank" rel="noopener noreferrer">Маршрут · ${rt.jumps} ${plural(rt.jumps,'прыжок','прыжка','прыжков')} ↗</a>`:'';
+  const actions=ev
+    ?`<div class="map-pop-actions"><button type="button" class="map-pop-btn primary" data-pop-feed="${id}">Показать в ленте</button>${routeBtn}</div>`
+    :`<div class="map-pop-actions"><a class="map-pop-btn" href="${zkUrl(id)}" target="_blank" rel="noopener noreferrer">zKillboard ↗</a><button type="button" class="map-pop-btn" data-share-system="${id}">Поделиться</button>${routeBtn}</div>`;
+  const kills=`<div class="kill-feed" id="popKills" data-kills-for="${id}"><div class="kill-head"><b>Последние киллы системы</b><a href="${zkUrl(id)}" target="_blank" rel="noopener noreferrer">все на zKillboard ↗</a></div><div class="kill-body" id="popKillsBody"><span class="kill-empty">Загружаю последние киллы…</span></div></div>`;
+  return `<div class="map-pop-head"><div class="map-pop-title"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><b>${esc(s.name)}</b></div><button type="button" class="map-pop-close" data-pop-close aria-label="Закрыть карточку" title="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button></div><p class="map-pop-sub">${esc(s.region||'вне карты')} · безопасность ${esc(secText(s.sec))}</p>${body}${actions}${kills}`;
 }
 function renderMapPopPos(){
   if(mapPop.hidden||!mapPopAt) return;
+  if(window.matchMedia&&matchMedia('(max-width:760px)').matches){
+    mapPop.style.left='';mapPop.style.top='';return;
+  }
   const box=$('mapbox'),w=box.clientWidth,h=box.clientHeight,pw=mapPop.offsetWidth,ph=mapPop.offsetHeight;
   let left=mapPopAt.x+12,top=mapPopAt.y+12;
   if(left+pw>w-8) left=mapPopAt.x-pw-12;
@@ -990,7 +1680,8 @@ function openMapPop(id,x,y){
   if(mapPop.hidden||mapPopId==null) popFocusReturn=document.activeElement;
   mapPopId=+id;
   if(Number.isFinite(x)&&Number.isFinite(y)) mapPopAt={x,y};
-  mapPop.innerHTML=html;mapPop.hidden=false;
+  mapPop.innerHTML=html;mapPop.hidden=false;applySparks(mapPop);
+  loadPopupKills(id);
   renderMapPopPos();
   try{mapPop.focus({preventScroll:true})}catch(e){}
 }
@@ -998,7 +1689,8 @@ function renderMapPop(){
   if(mapPopId==null||mapPop.hidden) return;
   const html=mapPopContent(mapPopId);
   if(!html){closeMapPop();return}
-  mapPop.innerHTML=html;renderMapPopPos();
+  const top=mapPop.scrollTop;
+  mapPop.innerHTML=html;applySparks(mapPop);loadPopupKills(mapPopId);renderMapPopPos();mapPop.scrollTop=top;
 }
 function closeMapPop(){
   const had=!mapPop.hidden;
@@ -1028,22 +1720,22 @@ function toggleCard(el){
 }
 function mapCardFor(id){
   id=+id||0;
-  const fights=st.active||[],gangs=st.gangs||[];
+  const fights=st.active||[],gangs=st.gangs||[],camps=st.camps||[];
   if(kind==='gang') return gangs.find(q=>+q.system_id===id)||null;
   if(kind==='fight') return fights.find(f=>+f.system_id===id)||null;
-  return fights.find(f=>+f.system_id===id)||gangs.find(q=>+q.system_id===id)||null;
+  return fights.find(f=>+f.system_id===id)||gangs.find(q=>+q.system_id===id)||(showCamps?camps.find(c=>+c.system_id===id):null)||null;
 }
 function cardForSelection(id){
   id=+id||0;
   const ev=mapCardFor(id);
   if(ev){
-    const key=(Array.isArray(ev.trail)?'g':'f')+id;
+    const ek=eventKind(ev),key=(ek==='g'?'g':ek==='c'?'c':'f')+id;
     const c=document.querySelector(`#list .card[data-key="${key}"]`);
     if(c) return c;
   }
   return document.querySelector(`#list .card[data-id="${id}"]`);
 }
-function selectCard(id,more){
+function selectCard(id,more,block){
   id=+id||0;
   selected=id;
   const card=cardForSelection(id);
@@ -1061,9 +1753,26 @@ function selectCard(id,more){
       if(c!==card){c.classList.remove('is-open');c.setAttribute('aria-expanded','false')}
     });
     card.classList.add('is-open');card.setAttribute('aria-expanded','true');expandedKey=card.dataset.key;
-    if(card.scrollIntoView) card.scrollIntoView({block:'nearest'});
+    if(card.scrollIntoView) card.scrollIntoView({block:block||'nearest'});
   }
   syncUrl();
+}
+function hasFeedEvent(list,id){
+  return (list||[]).some(o=>+o.system_id===id&&(!darkExcluded||!o.dark)&&inFeed(o));
+}
+function focusFeedSystem(id,open,block){
+  id=+id||0;if(!id) return false;
+  const activeHas=hasFeedEvent(st.active,id)||hasFeedEvent(st.gangs,id)||(showCamps&&hasFeedEvent(st.camps,id));
+  const historyHas=hasFeedEvent(st.ended,id);
+  let card=cardForSelection(id);
+  if(feedMode!=='active'&&activeHas){
+    feedMode='active';expandedKey=null;panel();card=cardForSelection(id);
+  }else if(!card&&feedMode!=='history'&&historyHas){
+    feedMode='history';expandedKey=null;panel();card=cardForSelection(id);
+  }
+  if(!card) return false;
+  selectCard(id,open!==false,block||'nearest');
+  return true;
 }
 document.addEventListener('error',e=>{
   const img=e.target;
@@ -1072,19 +1781,22 @@ document.addEventListener('error',e=>{
   img.replaceWith(ph);
 },true);
 mapPop.addEventListener('click',e=>{
+  const sh=e.target.closest('[data-share-system]');if(sh){e.stopPropagation();shareSystem(sh.dataset.shareSystem);return}
   const b=e.target.closest('button');if(!b) return;
-  if(b.dataset.brTab){e.stopPropagation();setReportTab(b.dataset.brTab,true);return}
+  if(b.dataset.brTab){e.stopPropagation();setReportTab(b.dataset.brTab,true,'mapPop');return}
   if(b.hasAttribute('data-pop-close')){closeMapPop();return}
   if(b.dataset.popFeed!=null){
     const id=+b.dataset.popFeed;
     closeMapPop();setFilterOpen(false);
-    selected=id;selectCard(id,true);panel();requestDraw();
+    if(!focusFeedSystem(id,true,'center')){selected=id;panel();requestDraw()}
+    requestDraw();
   }
 });
 document.querySelector('aside').addEventListener('click',e=>{
   if(e.target.closest('a')) return;
+  const sh=e.target.closest('[data-share-system]');if(sh){e.stopPropagation();shareSystem(sh.dataset.shareSystem);return}
   const brTab=e.target.closest('[data-br-tab]');
-  if(brTab){e.stopPropagation();setReportTab(brTab.dataset.brTab,true);return}
+  if(brTab){e.stopPropagation();setReportTab(brTab.dataset.brTab,true,'list');return}
   const card=e.target.closest('.card');
   if(card){toggleCard(card);return}
   const b=e.target.closest('button');if(!b) return;
@@ -1135,9 +1847,19 @@ function showTip(x,y){
     const q=(st.gangs||[]).find(q=>+q.system_id===hover);
     if(q){
       lines.push(`Ганг: ${q.pilots} ${plural(q.pilots,'пилот','пилота','пилотов')} · ${q.kills} ${plural(q.kills,'килл','килла','киллов')} · ${isk(q.isk)} ISK`);
-      const route=routeText(q.trail);if(route) lines.push(`Маршрут: ${route}`);
+      const route=routeText(q.trail),jumps=Math.max(0,gangPath(q.trail).length-1);
+      if(route) lines.push(jumps>1?`Маршрут (${jumps} ${plural(jumps,'прыжок','прыжка','прыжков')} по вратам): ${route}`:`Маршрут: ${route}`);
       const top=topShipText((q.ships||{}).lost,2);if(top) lines.push(`Топ потерь: ${top}`);
       const a=rawAllies(q.alliances);if(a) lines.push(`Альянсы: ${a}`);
+    }
+  }
+  if(kind==='all'&&showCamps){
+    const c=(st.camps||[]).find(c=>+c.system_id===hover);
+    if(c){
+      lines.push(`Кемп: ${c.pilots} ${plural(c.pilots,'пилот','пилота','пилотов')} · ${c.kills} ${plural(c.kills,'килл','килла','киллов')} · ${isk(c.isk)} ISK · ${c.ago<=0?'только что':c.ago+' мин назад'}`);
+      const top=topShipText((c.ships||{}).used,3);if(top) lines.push(`Флот: ${top}`);
+      const a=rawAllies(c.alliances);if(a) lines.push(`Альянсы: ${a}`);
+      if(c.minutes>0) lines.push(`Удержание: ${durText(c.minutes)}`);
     }
   }
   const text=lines.join('\n');
@@ -1168,6 +1890,14 @@ function eventHitAt(x,y){
   const k=view.k,x0=view.x,y0=view.y;
   let best=null,bestScore=Infinity;
   const consider=(id,score)=>{if(score<bestScore){bestScore=score;best=+id}};
+  if(kind==='all'){
+    for(const c of st.camps||[]){
+      if(!eventOk(c)) continue;
+      const s=sys.get(+c.system_id);if(!s) continue;
+      const sx=s.x*k+x0,sy=s.y*k+y0,d=Math.hypot(x-sx,y-sy),rr=15;
+      if(d<=rr) consider(c.system_id,.7+d/rr);
+    }
+  }
   if(kind!=='gang'){
     for(const f of st.active||[]){
       if(!eventOk(f)) continue;
@@ -1188,7 +1918,7 @@ function eventHitAt(x,y){
     for(const q of st.gangs||[]){
       if(!eventOk(q)) continue;
       const pts=[];
-      for(const id of q.trail||[]){const s=sys.get(+id);if(s)pts.push([s.x*k+x0,s.y*k+y0])}
+      for(const id of gangPath(q.trail)){const s=sys.get(+id);if(s)pts.push([s.x*k+x0,s.y*k+y0])}
       let d0=Infinity;
       if(pts.length===1) d0=Math.hypot(x-pts[0][0],y-pts[0][1]);
       for(let i=1;i<pts.length;i++) d0=Math.min(d0,pointSegDist(x,y,pts[i-1][0],pts[i-1][1],pts[i][0],pts[i][1]));
@@ -1239,7 +1969,9 @@ function endPtr(e){
     const [x,y]=local(e),maxPx=e.pointerType==='mouse'?12:24;
     const ev=eventHitAt(x,y),best=ev!=null?ev:nearestAt(x,y,maxPx);
     if(best!=null){
-      hover=best;selectCard(best,false);panel();requestDraw();openMapPop(best,x,y);tip.hidden=true;
+      hover=best;
+      if(!focusFeedSystem(best,true,'center')){selectCard(best,false);panel()}
+      requestDraw();openMapPop(best,x,y);tip.hidden=true;
       cv.classList.toggle('over-event',ev!=null);
     }else{hover=null;tip.hidden=true;closeMapPop();cv.classList.remove('over-event');requestDraw()}
   }
@@ -1267,7 +1999,9 @@ cv.addEventListener('keydown',e=>{
     e.preventDefault();
     const ev=eventHitAt(w/2,h/2),id=ev!=null?ev:nearestAt(w/2,h/2,48);
     if(id!=null){
-      hover=id;selectCard(id,false);panel();requestDraw();flyTo(id);openMapPop(id,w/2,h/2);tip.hidden=true;
+      hover=id;
+      if(!focusFeedSystem(id,true,'center')){selectCard(id,false);panel()}
+      requestDraw();flyTo(id);openMapPop(id,w/2,h/2);tip.hidden=true;
       cv.classList.toggle('over-event',ev!=null);
     }
   }else if(e.key==='Escape'){
@@ -1295,7 +2029,9 @@ function onResize(){
   renderMapPopPos();
 }
 if(window.ResizeObserver) new ResizeObserver(onResize).observe($('mapbox'));
-window.addEventListener('resize',onResize);
+window.addEventListener('resize',()=>{onResize();syncTopbarHeight();if(filterOpen) syncFilterA11y()});
+syncTopbarHeight();
+if(window.ResizeObserver) new ResizeObserver(syncTopbarHeight).observe(document.querySelector('.topbar'));
 
 function saveFeedCache(feed){
   try{
@@ -1345,6 +2081,8 @@ async function load(){
       if(sys.size) flyTo(me.system_id);else pendingFly=+me.system_id;
     }
     renderAuth();updateFeed();renderFeedError();panel();requestDraw();
+    if(statusPopEl&&!statusPopEl.hidden) loadStatus(false);
+    openPendingShare();
     if(!$('helpBox').hidden) renderHelp();
   }catch(e){
     st.error=true;updateFeed();
@@ -1365,14 +2103,21 @@ if(logo){logo.addEventListener('error',logoFail);if(logo.complete&&logo.naturalW
 
 let initialTheme='dark';
 try{initialTheme=localStorage.getItem('zames-theme')||'dark'}catch(e){}
-setFilterOpen(filterOpen,false);
+setFilterOpen(filterOpen,false,false);
 applyTheme(initialTheme);
 loadMap();
 load();
+syncNewsTabs();
+renderPresets();
+loadNews();
+setInterval(loadNews,30*60*1000);
 setInterval(updateTimers,1000);
 setInterval(()=>{
-  if(document.hidden||reduceMotion()||kind==='gang') return;
-  if((st.active||[]).some(f=>eventOk(f))) requestDraw();
+  if(document.hidden||reduceMotion()) return;
+  const hasFights=kind!=='gang'&&(st.active||[]).some(f=>eventOk(f));
+  const hasGangs=kind!=='fight'&&(st.gangs||[]).some(q=>eventOk(q));
+  const hasCamps=kind==='all'&&(st.camps||[]).some(c=>eventOk(c));
+  if(hasFights||hasGangs||hasCamps) requestDraw();
 },120);
 updateFeed();
 panel();

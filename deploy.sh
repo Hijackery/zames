@@ -8,8 +8,21 @@ UNIT_FILES=(zames.service zames-web-guard.service zames-web-guard.timer)
 UNIT_BACKUP_DIR=""
 ENV_FILE="${ZAMES_ENV_FILE:-/etc/zames/zames.env}"
 
+# Цвета только в терминале; NO_COLOR отключает их вручную.
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ -z "${TERM:-dumb}" ]; then
+    C_RESET=$'\033[0m'; C_BOLD=$'\033[1m'; C_DIM=$'\033[2m'
+    C_RED=$'\033[31m'; C_GREEN=$'\033[32m'; C_CYAN=$'\033[36m'
+else
+    C_RESET=''; C_BOLD=''; C_DIM=''; C_RED=''; C_GREEN=''; C_CYAN=''
+fi
+STEP=0
+STEPS=7
+step() { STEP=$((STEP + 1)); printf '\n%s[%s/%s]%s %s%s%s\n' "$C_DIM" "$STEP" "$STEPS" "$C_RESET" "$C_BOLD" "$*" "$C_RESET"; }
+ok() { printf '%s  ✔%s %s\n' "$C_GREEN" "$C_RESET" "$*"; }
+info() { printf '%s  · %s%s\n' "$C_DIM" "$*" "$C_RESET"; }
+
 die() {
-    echo "[deploy] ERROR: $*" >&2
+    printf '%s[deploy] ERROR: %s%s\n' "$C_RED" "$*" "$C_RESET" >&2
     exit 1
 }
 
@@ -108,39 +121,70 @@ wait_health() {
     return 1
 }
 
+printf '%s%sZames · обновление%s  %s%s%s\n' "$C_BOLD" "$C_CYAN" "$C_RESET" "$C_DIM" "$APP_DIR" "$C_RESET"
+
+step "Проверяю репозиторий"
 cd "$APP_DIR"
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "$APP_DIR is not a git checkout"
 branch="$(git symbolic-ref --quiet --short HEAD)" || die "detached HEAD is not supported"
 if [ -n "$(git status --porcelain)" ]; then
     die "working tree is not clean; commit/stash local changes first"
 fi
+ok "ветка $branch, рабочее дерево чистое"
 
-git fetch --prune origin || die "git fetch failed; no local files were changed. Проверьте интернет и remote URL: git -C $APP_DIR remote -v"
+step "Получаю изменения из GitHub"
+if ! fetch_out="$(git fetch --prune --quiet origin 2>&1)"; then
+    printf '%s\n' "$fetch_out" >&2
+    die "git fetch failed; no local files were changed. Проверьте интернет и remote URL: git -C $APP_DIR remote -v"
+fi
 new="$(git rev-parse --verify "origin/${branch}^{commit}")" \
     || die "cannot resolve origin/${branch}"
 old="$(git rev-parse HEAD)"
 
 if [ "$new" = "$old" ]; then
-    echo "[deploy] already up to date ($old)"
+    ok "обновлений нет · $old"
+    step "Проверяю службу"
     systemctl is-active --quiet "$SERVICE" || die "$SERVICE is not active"
     wait_health 5 || die "$SERVICE is not healthy"
-    echo "[deploy] OK: service is healthy"
+    ok "служба $SERVICE активна, healthcheck пройден"
+    printf '\n%s✔ Уже установлена последняя версия.%s\n\n' "$C_GREEN" "$C_RESET"
     exit 0
 fi
 
+commits="$(git rev-list --count "$old..$new" 2>/dev/null || echo '?')"
+shortstat="$(git diff --shortstat "$old" "$new" 2>/dev/null || true)"
+info "новых коммитов: $commits · ${old:0:7} → ${new:0:7}"
+[ -n "$shortstat" ] && info "изменения:${shortstat# }"
+
+step "Применяю обновление"
 trap on_error ERR
 trap 'rollback_and_exit "interrupted"' INT TERM
 ROLLBACK_ARMED=1
 NEED_RESTART=0
 
-if ! git merge --ff-only --no-edit "$new"; then
+if ! git merge --ff-only --quiet --no-edit "$new" >/dev/null 2>&1; then
     rollback_and_exit "fast-forward merge failed"
 fi
+ok "файлы обновлены до ${new:0:7}"
 
 check_code() {
     "$PYTHON" -m py_compile app.py webguard.py || return 1
-    "$PYTHON" -m unittest discover -s tests || return 1
-    bash -n install.sh deploy.sh menu.sh bootstrap.sh || return 1
+    local log n rc=0
+    log="$(mktemp)"
+    if ! "$PYTHON" -m unittest discover -s tests >"$log" 2>&1; then
+        cat "$log" >&2
+        rc=1
+    else
+        n="$(sed -n 's/^Ran \([0-9][0-9]*\) test[s]* in .*/\1/p' "$log" | tail -n 1)"
+        ok "тесты пройдены${n:+ · $n}"
+    fi
+    rm -f "$log"
+    [ "$rc" -eq 0 ] || return 1
+    if bash -n install.sh deploy.sh menu.sh bootstrap.sh; then
+        ok "синтаксис скриптов в порядке"
+    else
+        return 1
+    fi
     return 0
 }
 
@@ -194,26 +238,34 @@ migrate_legacy_exclude() {
     echo "[deploy] removed legacy 99004804 from EXCLUDE_ALLIANCES; DarkSide is controlled by the UI filter"
 }
 
+step "Проверяю код и тесты"
 if ! check_code; then
     rollback_and_exit "code checks failed"
 fi
 
+step "Синхронизирую systemd и настройки"
 if ! git diff --quiet "$old" "$new" -- systemd/; then
     NEED_RESTART=1
     sync_systemd_units
+else
+    info "юниты systemd не изменились"
 fi
 migrate_legacy_exclude
 
+step "Перезапускаю службу $SERVICE"
 NEED_RESTART=1
 if ! systemctl restart "$SERVICE"; then
     show_logs 80
     rollback_and_exit "systemctl restart failed"
 fi
+ok "служба перезапущена"
 
+step "Жду healthcheck на 127.0.0.1:$PORT"
 if ! wait_health; then
     show_logs 100
     rollback_and_exit "health check failed on 127.0.0.1:$PORT"
 fi
+ok "служба отвечает"
 
 ROLLBACK_ARMED=0
 trap - ERR INT TERM
@@ -221,5 +273,8 @@ if [ -n "${UNIT_BACKUP_DIR:-}" ]; then
     rm -rf "$UNIT_BACKUP_DIR"
     UNIT_BACKUP_DIR=""
 fi
-echo "[deploy] OK: updated $old -> $new on branch $branch; service is healthy"
+printf '\n%s✔ Обновление завершено%s\n' "$C_GREEN" "$C_RESET"
+printf '  версия   %s → %s%s%s\n' "${old:0:7}" "$C_BOLD" "${new:0:7}" "$C_RESET"
+printf '  ветка    %s\n' "$branch"
+printf '  служба   %s активна, healthcheck пройден\n\n' "$SERVICE"
 exit 0

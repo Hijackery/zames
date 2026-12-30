@@ -28,17 +28,18 @@ def full_kill(kid, victim_ally, victim_ship, attackers, isk=1000, system=1, ts=N
 class Base(unittest.TestCase):
     def setUp(self):
         self._save = (app.recent, app.active, app.ended, app.systems, app.names,
-                      app.co_attack, app.hostility, app.STATE_FILE,
+                      app.co_attack, app.hostility, app.STATE_FILE, app.pilot_names,
                       app.rate_buckets, app.RATE_LIMIT_PER_MIN, app.RATE_BURST)
         app.recent, app.active, app.ended = {}, {}, []
         app.systems = {1: {"name": "S1", "sec": 0.9, "region": "R"}}
         app.names = {1: "Alpha", 2: "Bravo", 3: "Charlie", 10: "ShipA", 11: "ShipB", 12: "ShipC"}
+        app.pilot_names.clear()
         app.co_attack.clear()
         app.hostility.clear()
 
     def tearDown(self):
         (app.recent, app.active, app.ended, app.systems, app.names,
-         app.co_attack, app.hostility, app.STATE_FILE,
+         app.co_attack, app.hostility, app.STATE_FILE, app.pilot_names,
          app.rate_buckets, app.RATE_LIMIT_PER_MIN, app.RATE_BURST) = self._save
 
 
@@ -413,6 +414,353 @@ class CsrfAuditTests(Base):
         self.assertGreaterEqual(app.metrics_counts["audit_events"], 2)
 
 
+class NewsFeedTests(unittest.TestCase):
+    def test_parse_eve_news_filters_links_and_unescapes(self):
+        raw = """<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel>
+        <item><title>Test &amp; News</title><link>https://www.eveonline.com/news/view/test</link><pubDate>Sat, 26 Dec 2026 11:00:00 GMT</pubDate><category>patch-notes</category></item>
+        <item><title>No title link</title><link>javascript:alert(1)</link></item>
+        <item><title>Second</title><link>https://www.eveonline.com/news/view/two</link></item>
+        </channel></rss>"""
+        items = app.parse_eve_news(raw, 5)
+        self.assertEqual([i["title"] for i in items], ["Test & News", "Second"])
+        self.assertEqual(items[0]["link"], "https://www.eveonline.com/news/view/test")
+        self.assertEqual(items[0]["category"], "patch-notes")
+        self.assertEqual(app.parse_eve_news("not xml"), [])
+        self.assertIn("patch-notes", [c["id"] for c in app.news_categories()])
+
+
+class SystemKillsTests(Base):
+    def test_system_kills_returns_newest_first_with_names(self):
+        now = time.time()
+        old = full_kill(1, 1, 10, {2: [11]}, isk=500, ts=now - 500)
+        new = full_kill(2, 1, 11, {2: [10]}, isk=1500, ts=now - 100)
+        new["attackers"] = {7, 8, 9}
+        app.recent = {1: {1: old, 2: new}}
+        rows = app.system_kills(1)
+        self.assertEqual([r["id"] for r in rows], [2, 1])
+        self.assertEqual(rows[0]["ship"], "ShipB")
+        self.assertEqual(rows[0]["victim_alliance"], "Alpha")
+        self.assertEqual(rows[0]["attacker_count"], 3)
+        self.assertEqual(rows[0]["url"], "https://zkillboard.com/kill/2/")
+        self.assertGreaterEqual(rows[0]["age"], 100)
+
+    def test_system_kills_endpoint_validates_system(self):
+        app.RATE_LIMIT_PER_MIN, app.RATE_BURST = 600, 100
+        app.rate_buckets.clear()
+        app.recent = {1: {5: full_kill(5, 1, 10, {2: [11]}, ts=time.time() - 60)}}
+        srv = app.BoundedThreadingHTTPServer(("127.0.0.1", 0), app.Web)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+        c.request("GET", "/api/system-kills?system=1")
+        r = c.getresponse(); body = json.loads(r.read())
+        self.assertEqual(r.status, 200)
+        self.assertEqual(body["items"][0]["id"], 5)
+        c.request("GET", "/api/system-kills?system=bad")
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 400)
+        c.close()
+
+
+class GangTrailTests(Base):
+    def test_trail_is_chronological_and_collapses_runs(self):
+        kills = [
+            {"id": 2, "system": 11, "ts": 200},
+            {"id": 1, "system": 10, "ts": 100},
+            {"id": 3, "system": 10, "ts": 110},
+        ]
+        trail, meta = app.gang_trail(kills)
+        self.assertEqual(trail, [10, 11])
+        self.assertEqual(meta, [{"system_id": 10, "kills": 2}, {"system_id": 11, "kills": 1}])
+
+    def test_trail_drops_short_single_kill_detour(self):
+        kills = [
+            {"id": 1, "system": 10, "ts": 100},
+            {"id": 2, "system": 11, "ts": 110},
+            {"id": 3, "system": 10, "ts": 120},
+            {"id": 4, "system": 10, "ts": 130},
+            {"id": 5, "system": 12, "ts": 200},
+        ]
+        trail, meta = app.gang_trail(kills)
+        self.assertEqual(trail, [10, 12])
+        self.assertEqual(meta, [{"system_id": 10, "kills": 3}, {"system_id": 12, "kills": 1}])
+
+    def test_trail_keeps_real_excursion(self):
+        two_kills = [
+            {"id": 1, "system": 10, "ts": 100},
+            {"id": 2, "system": 11, "ts": 110},
+            {"id": 3, "system": 11, "ts": 120},
+            {"id": 4, "system": 10, "ts": 130},
+        ]
+        self.assertEqual(app.gang_trail(two_kills)[0], [10, 11, 10])
+        long_detour = [
+            {"id": 1, "system": 10, "ts": 100},
+            {"id": 2, "system": 11, "ts": 110},
+            {"id": 3, "system": 10, "ts": 400},
+        ]
+        self.assertEqual(app.gang_trail(long_detour)[0], [10, 11, 10])
+
+    def test_gangs_sets_endpoint_and_trail_meta(self):
+        now = 1_800_000_400.0
+        specs = [(1, 10, now - 300, 100), (2, 11, now - 250, 200),
+                 (3, 10, now - 200, 300), (4, 12, now - 100, 400)]
+        app.recent = {}
+        for kid, sid, ts, isk in specs:
+            k = full_kill(kid, 1, 10, {2: [11], 3: [11]}, isk=isk, system=sid, ts=ts)
+            k["attackers"] = {2, 3, 4}
+            app.recent.setdefault(sid, {})[kid] = k
+        out = app.gangs(now=now)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["system_id"], 12)
+        self.assertEqual(out[0]["trail"], [10, 12])
+        self.assertEqual(out[0]["trail_meta"], [{"system_id": 10, "kills": 2}, {"system_id": 12, "kills": 1}])
+
+
+class CampTests(Base):
+    def camp_kill(self, kid, sid, ts, attackers, victim, v_ally=5, att_allies=(1,), isk=1000, ship=10):
+        k = full_kill(kid, v_ally, ship, {1: [ship]}, isk=isk, system=sid, ts=ts)
+        k["attackers"] = set(attackers)
+        k["victim"] = victim
+        k["v_ally"] = v_ally
+        k["attacker_alliances"] = set(att_allies)
+        return k
+
+    def test_detects_camp_with_composition_and_links(self):
+        now = 1_800_000_600.0
+        app.names.update({7: "PilotA", 8: "PilotB", 9: "PilotC", 20: "VictimA", 21: "VictimB"})
+        app.pilot_names.update({7: "PilotA", 8: "PilotB", 9: "PilotC", 20: "VictimA", 21: "VictimB"})
+        k1 = self.camp_kill(1, 1, now - 300, {7, 8, 9}, 20, v_ally=5, att_allies=(1, 2), isk=1000, ship=11)
+        k2 = self.camp_kill(2, 1, now - 120, {7, 8}, 21, v_ally=5, att_allies=(1,), isk=2000, ship=10)
+        app.recent = {1: {1: k1, 2: k2}}
+        out = app.camps(now=now)
+        self.assertEqual(len(out), 1)
+        c = out[0]
+        self.assertEqual((c["type"], c["system_id"], c["kills"], c["pilots"], c["isk"]), ("camp", 1, 2, 3, 3000))
+        self.assertEqual(c["ago"], 2)
+        self.assertEqual(c["minutes"], 3)
+        self.assertEqual(c["attackers"][0], {"id": 7, "name": "PilotA", "kills": 2})
+        self.assertEqual({p["id"] for p in c["attackers"]}, {7, 8, 9})
+        self.assertEqual(len(c["victims"]), 2)
+        self.assertEqual(c["victims"][0]["id"], 21)
+        self.assertEqual(c["victims"][0]["name"], "VictimB")
+        self.assertEqual(c["victims"][0]["ship"], "ShipA")
+        self.assertEqual(c["victims"][0]["kill_id"], 2)
+        self.assertEqual(c["alliances"][0], {"id": 1, "name": "Alpha"})
+        self.assertIn("used", c["ships"])
+        self.assertEqual(c["dark"], False)
+
+    def test_mutual_fight_is_not_a_camp(self):
+        now = 1_800_000_600.0
+        k1 = self.camp_kill(1, 1, now - 200, {7, 8}, 9, v_ally=5, att_allies=(1,))
+        k2 = self.camp_kill(2, 1, now - 190, {7, 8}, 10, v_ally=5, att_allies=(1,))
+        k3 = self.camp_kill(3, 1, now - 180, {9, 10}, 7, v_ally=1, att_allies=(5,))
+        k4 = self.camp_kill(4, 1, now - 170, {9, 10}, 8, v_ally=1, att_allies=(5,))
+        app.recent = {1: {1: k1, 2: k2, 3: k3, 4: k4}}
+        self.assertEqual(app.camps(now=now), [])
+        # One side only got one kill, but this is still a mutual fight.
+        k5 = self.camp_kill(5, 1, now - 160, {9, 10}, 7, v_ally=1, att_allies=(5,))
+        app.recent = {1: {1: k1, 2: k2, 5: k5}}
+        self.assertEqual(app.camps(now=now), [])
+
+    def test_same_alliance_victim_is_not_a_camp(self):
+        now = 1_800_000_600.0
+        kills = [self.camp_kill(1, 1, now - 90, {7, 8}, 30, v_ally=1, att_allies=(1,)),
+                 self.camp_kill(2, 1, now - 40, {7, 8}, 31, v_ally=1, att_allies=(1,))]
+        app.recent = {1: {1: kills[0], 2: kills[1]}}
+        self.assertEqual(app.camps(now=now), [])
+
+    def test_unrelated_fight_does_not_hide_camp(self):
+        now = 1_800_000_600.0
+        camp = [self.camp_kill(1, 1, now - 200, {7, 8}, 20, v_ally=5, att_allies=(1,), isk=9000),
+                self.camp_kill(2, 1, now - 100, {7, 8}, 21, v_ally=5, att_allies=(1,), isk=9000)]
+        other = [self.camp_kill(3, 1, now - 90, {30, 31}, 40, v_ally=8, att_allies=(5,)),
+                 self.camp_kill(4, 1, now - 80, {30, 31}, 41, v_ally=8, att_allies=(5,))]
+        app.recent = {1: {1: camp[0], 2: camp[1], 3: other[0], 4: other[1]}}
+        out = app.camps(now=now)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["kills"], 2)
+        self.assertEqual({p["id"] for p in out[0]["attackers"]}, {7, 8})
+
+    def test_camp_components_join_transitive_attackers(self):
+        now = 1_800_000_600.0
+        kills = [self.camp_kill(1, 1, now - 300, {7, 8, 9}, 20),
+                 self.camp_kill(2, 1, now - 200, {8, 9, 10}, 21),
+                 self.camp_kill(3, 1, now - 100, {10, 11, 8}, 22)]
+        comps = app.camp_components(kills)
+        self.assertEqual(len(comps), 1)
+        self.assertEqual({k["id"] for k in comps[0]}, {1, 2, 3})
+
+    def test_camp_window_boundary_and_group_size(self):
+        now = 1_800_000_600.0
+        edge = [self.camp_kill(1, 1, now - app.CAMP_WINDOW, {7, 8}, 20),
+                self.camp_kill(2, 1, now - 10, {7, 8}, 21)]
+        app.recent = {1: {k["id"]: k for k in edge}}
+        self.assertEqual(len(app.camps(now=now)), 1)
+        edge[0]["ts"] = now - app.CAMP_WINDOW - 1
+        self.assertEqual(app.camps(now=now), [])
+        max_ids = set(range(100, 100 + app.CAMP_MAX))
+        over_ids = set(range(100, 101 + app.CAMP_MAX))
+        app.recent = {1: {1: self.camp_kill(1, 1, now - 90, max_ids, 20),
+                          2: self.camp_kill(2, 1, now - 40, max_ids, 21)}}
+        self.assertEqual(len(app.camps(now=now)), 1)
+        app.recent = {1: {1: self.camp_kill(1, 1, now - 90, over_ids, 20),
+                          2: self.camp_kill(2, 1, now - 40, over_ids, 21)}}
+        self.assertEqual(app.camps(now=now), [])
+
+    def test_camp_handles_missing_fields_and_unknown_victim(self):
+        now = 1_800_000_600.0
+        app.recent = {1: {"bad1": {}, "bad2": {"attackers": None, "ts": now},
+                          "bad3": {"attackers": {7}, "victim": None, "ts": now - 5}}}
+        self.assertEqual(app.camps(now=now), [])
+        kills = [self.camp_kill(1, 1, now - 90, {7, 8}, None),
+                 self.camp_kill(2, 1, now - 40, {7, 8}, None)]
+        for k in kills:
+            k["v_ally"] = None
+        app.recent = {1: {k["id"]: k for k in kills}}
+        out = app.camps(now=now)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["victims"][0]["name"], "Неизвестно")
+        self.assertEqual(out[0]["victims"][0]["alliance"], "Без альянса")
+        self.assertEqual(out[0]["victims"][0]["ship"], "ShipA")
+
+    def test_camps_pick_one_strongest_per_system(self):
+        now = 1_800_000_600.0
+        weak = [self.camp_kill(1, 1, now - 100, {7, 8}, 20, isk=100),
+                self.camp_kill(2, 1, now - 90, {7, 8}, 21, isk=100)]
+        strong = [self.camp_kill(3, 1, now - 80, {30, 31}, 40, isk=900),
+                  self.camp_kill(4, 1, now - 70, {30, 31}, 41, isk=900),
+                  self.camp_kill(5, 1, now - 60, {30, 31}, 42, isk=900)]
+        other_system = [self.camp_kill(6, 2, now - 50, {50, 51}, 60, isk=100),
+                        self.camp_kill(7, 2, now - 40, {50, 51}, 61, isk=100)]
+        app.recent = {1: {k["id"]: k for k in weak + strong},
+                      2: {k["id"]: k for k in other_system}}
+        out = app.camps(now=now)
+        got = sorted((c["system_id"], c["kills"]) for c in out)
+        self.assertEqual(got, [(1, 3), (2, 2)])
+        first = next(c for c in out if c["system_id"] == 1)
+        self.assertEqual({p["id"] for p in first["attackers"]}, {30, 31})
+
+    def test_camp_needs_two_kills_in_window_and_allowed_group_size(self):
+        now = 1_800_000_600.0
+        app.recent = {1: {1: self.camp_kill(1, 1, now - 100, {7, 8}, 20)}}
+        self.assertEqual(app.camps(now=now), [])
+        old = self.camp_kill(1, 1, now - app.CAMP_WINDOW - 1, {7, 8}, 20)
+        fresh = self.camp_kill(2, 1, now - 10, {7, 8}, 21)
+        app.recent = {1: {1: old, 2: fresh}}
+        self.assertEqual(app.camps(now=now), [])
+        big1 = self.camp_kill(3, 1, now - 90, set(range(100, 100 + app.CAMP_MAX + 1)), 20)
+        big2 = self.camp_kill(4, 1, now - 40, set(range(100, 100 + app.CAMP_MAX + 1)), 21)
+        app.recent = {1: {3: big1, 4: big2}}
+        self.assertEqual(app.camps(now=now), [])
+
+    def test_camp_components_use_common_attackers(self):
+        now = 1_800_000_600.0
+        a = self.camp_kill(1, 1, now - 300, {7, 8}, 20)
+        b = self.camp_kill(2, 1, now - 200, {7, 8}, 21)
+        other = self.camp_kill(3, 1, now - 100, {30, 31}, 22)
+        comps = app.camp_components([a, b, other])
+        self.assertEqual(len(comps), 1)
+        self.assertEqual({k["id"] for k in comps[0]}, {1, 2})
+
+    def test_resolve_caches_pilot_names_separately(self):
+        now = time.time()
+        app.recent = {1: {1: self.camp_kill(1, 1, now - 30, {7, 8}, 20)}}
+        app.names.clear()
+        seen = []
+
+        def fake_http(url, data=None, headers=None, timeout=15, limit=2_000_000):
+            ids = json.loads(data.decode()) if isinstance(data, bytes) else []
+            seen.extend(ids)
+            return [{"id": i, "name": "Name" + str(i)} for i in ids]
+
+        with mock.patch.object(app, "http", side_effect=fake_http):
+            app.resolve()
+        self.assertEqual(app.pilot_names[7], "Name7")
+        self.assertEqual(app.pilot_names[20], "Name20")
+        self.assertNotIn(7, app.names)
+
+
+class EveStatusTests(unittest.TestCase):
+    SAMPLE = {
+        "page": {"updated_at": "2026-12-30T10:00:00Z"},
+        "status": {"indicator": "minor", "description": "Minor incidents"},
+        "components": [
+            {"id": "tr", "name": "Tranquility", "status": "operational", "group": True,
+             "group_id": None, "updated_at": ""},
+            {"id": "gs", "name": "Game Server", "status": "degraded_performance",
+             "group": "Tranquility", "group_id": "tr", "updated_at": ""},
+            {"id": "esi", "name": "EVE Swagger Interface (ESI)", "status": "operational",
+             "group": False, "group_id": None, "updated_at": ""},
+        ],
+        "incidents": [{"name": "Issue", "status": "monitoring", "impact": "minor",
+                       "shortlink": "https://status.eveonline.com/incidents/1", "updated_at": ""}],
+        "scheduled_maintenances": [{"name": "Maint", "status": "scheduled", "impact": "maintenance",
+                                    "shortlink": "https://status.eveonline.com/maintenance/1",
+                                    "scheduled_for": "", "scheduled_until": ""}],
+    }
+
+    def test_parse_eve_status_normalizes_summary(self):
+        out = app.parse_eve_status(self.SAMPLE, now=100)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["indicator"], "minor")
+        self.assertEqual(out["tranquility"]["name"], "Tranquility")
+        self.assertEqual(out["tranquility"]["status"], "operational")
+        gs = next(c for c in out["components"] if c["name"] == "Game Server")
+        self.assertEqual(gs["group"], "Tranquility")
+        self.assertEqual(gs["status"], "degraded_performance")
+        self.assertEqual(out["incidents"][0]["shortlink"], "https://status.eveonline.com/incidents/1")
+        self.assertEqual(out["scheduled_maintenances"][0]["name"], "Maint")
+        self.assertEqual(out["fetched_at"], 100)
+        self.assertEqual(out["url"], app.EVE_STATUS_PAGE)
+
+    def test_parse_eve_status_survives_garbage(self):
+        for data in ({}, None, {"components": "x", "incidents": [1, None], "status": []}):
+            out = app.parse_eve_status(data, now=1)
+            self.assertTrue(out["ok"])
+            self.assertEqual(out["indicator"], "unknown")
+            self.assertEqual(out["components"], [])
+
+    def test_eve_status_caches_and_returns_stale_on_failure(self):
+        saved = dict(app.status_cache)
+        self.addCleanup(lambda: (app.status_cache.clear(), app.status_cache.update(saved)))
+        app.status_cache.update(ts=0, tried=0, data=None)
+        with mock.patch.object(app, "fetch_text", return_value=(json.dumps(self.SAMPLE), app.EVE_STATUS_SUMMARY)):
+            out = app.eve_status()
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["indicator"], "minor")
+        calls = []
+
+        def boom(*a, **k):
+            calls.append(1)
+            raise OSError("down")
+
+        app.status_cache["ts"] = 0
+        app.status_cache["tried"] = 0
+        with mock.patch.object(app, "fetch_text", side_effect=boom):
+            stale = app.eve_status()
+        self.assertEqual(len(calls), 1)
+        self.assertFalse(stale["ok"])
+        self.assertTrue(stale["stale"])
+        self.assertEqual(stale["indicator"], "minor")
+
+    def test_status_endpoint_returns_json(self):
+        app.RATE_LIMIT_PER_MIN, app.RATE_BURST = 600, 100
+        app.rate_buckets.clear()
+        payload = app.parse_eve_status(self.SAMPLE, now=1)
+        srv = app.BoundedThreadingHTTPServer(("127.0.0.1", 0), app.Web)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+        with mock.patch.object(app, "eve_status", return_value=payload):
+            c.request("GET", "/api/status")
+            r = c.getresponse()
+            body = json.loads(r.read())
+        self.assertEqual(r.status, 200)
+        self.assertEqual(body["source"], "status.eveonline.com")
+        self.assertEqual(body["tranquility"]["name"], "Tranquility")
+        c.close()
+
+
 class StaticUiContractTests(unittest.TestCase):
     def test_ui_has_dark_side_toggle_battle_sides_and_map_popup(self):
         root = Path(__file__).resolve().parent.parent
@@ -420,16 +768,52 @@ class StaticUiContractTests(unittest.TestCase):
         js = (root / "app.js").read_text(encoding="utf-8")
         css = (root / "app.css").read_text(encoding="utf-8")
         for needle in ('id="fDark"', "99004804", 'href="app.css"', 'src="app.js"',
-                       "DarkSide", "mapTableWrap", 'tabindex="-1"'):
+                       "DarkSide", "mapTableWrap", 'tabindex="-1"',
+                       'id="filterPanel"', 'id="filterScrim"',
+                       'id="ticker"', 'id="tickerGroupClone" aria-hidden="true" inert',
+                       'id="fWorms"', 'id="fShip"', 'id="presetList"', 'data-feed-mode="history"',
+                       'data-news-cat="patch-notes"', 'id="toast"', 'role="tablist"',
+                       'id="fCamps"', 'id="statCamps"', 'id="statusPop"', 'aria-controls="statusPop"',
+                       "Исключать альянс DarkSide"):
             self.assertIn(needle, html)
         for needle in ("function battleReport", "function mapPopContent",
                        "q.set('nd','1')", "battle_sides", "history.replaceState",
                        "data-br-tab", "Корпорации", "renderMapTable",
                        "alliance_profiles", "br-est", "logoutBtn",
-                       "X-CSRF-Token", "setReportTab"):
+                       "X-CSRF-Token", "setReportTab", "api/news", "renderTicker",
+                       "loadNews", "syncTopbarHeight", "setInterval(loadNews",
+                       "syncFilterA11y", "aria-modal", "function applyPreset",
+                       "function renderShipOptions", "function shortestPath",
+                       "function shareSystem", "function loadPopupKills",
+                       "function cardEnded", "isWormholeSystem", "function inFeed",
+                       "showWorms", "NEWS_CATS", "api/news?category=", "api/system-kills",
+                       "data-share-system", "br-ana-row", "analytics",
+                       "function focusFeedSystem", "function filterSummaryText",
+                       "function cardSideChips", "br-side-card", "br-sides-grid",
+                       "animationDuration", "function gangPath", "trail_meta",
+                       "по вратам", "performance.now()/34", "function campCompositionHtml",
+                       "function loadStatus", "api/status", "function renderStatus",
+                       "showCamps", "fCamps", "eventKind", "Статус EVE Online"):
             self.assertIn(needle, js)
         self.assertIn(".sr-only", css)
         self.assertIn(".br-tabs", css)
+        self.assertIn(".filter-drawer", css)
+        self.assertIn(".ticker-track", css)
+        for needle in (".feed-tabs", ".preset-list", ".kill-row", ".br-analytics", ".toast",
+                       ".card-sides", ".br-side-card", ".br-sides-grid", ".status-pop",
+                       ".camp-compose", ".card.camp", ".lg-camp", "--camp:", ".stat-camps"):
+            self.assertIn(needle, css)
+        app_py = (root / "app.py").read_text(encoding="utf-8")
+        self.assertIn("def parse_eve_news", app_py)
+        self.assertIn('path == "/api/news"', app_py)
+        self.assertIn("NEWS_FEEDS", app_py)
+        self.assertIn("def gang_trail", app_py)
+        self.assertIn("def camps", app_py)
+        self.assertIn("def parse_eve_status", app_py)
+        self.assertIn('path == "/api/status"', app_py)
+        self.assertIn("CAMP_WINDOW", app_py)
+        self.assertIn("def system_kills", app_py)
+        self.assertIn('path == "/api/system-kills"', app_py)
         self.assertEqual(js.count("function battleReport"), 1)
         self.assertEqual(js.count("function load()"), 1)
         index_all = html + "\n" + js + "\n" + css

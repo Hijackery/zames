@@ -66,11 +66,35 @@ def fixture():
                      dark=True, alliances=[{"id": 99004804, "name": "DarkSide."}],
                      bars=[0] * 14 + [1], trend=1)
     gang = {
-        "system_id": 30000144, "trail": [30000142, 30000144], "kills": 3, "pilots": 5,
+        "system_id": 30000144, "trail": [30000142, 30000144],
+        "trail_meta": [{"system_id": 30000142, "kills": 1}, {"system_id": 30000144, "kills": 2}],
+        "kills": 3, "pilots": 5,
         "isk": 600000000, "ago": 1, "alliances": [{"id": 10, "name": "Alpha"}], "dark": False,
         "ships": ships([side("Alpha", [(1, "Alpha")], [{"id": 10, "name": "Rifter", "n": 5}],
                              [{"id": 12, "name": "Ishtar", "n": 2}], 600000000, [])]),
     }
+    camp = {
+        "type": "camp", "system_id": 30000145, "kills": 3, "pilots": 2,
+        "isk": 900000000, "ago": 2, "minutes": 4,
+        "alliances": [{"id": 10, "name": "Alpha"}], "dark": False,
+        "ships": ships([side("Alpha", [(1, "Alpha")], [{"id": 10, "name": "Rifter", "n": 3}],
+                              [{"id": 12, "name": "Ishtar", "n": 3}], 900000000, [])]),
+        "attackers": [{"id": 7, "name": "Pilot Alpha", "kills": 3},
+                      {"id": 8, "name": "Pilot Bravo", "kills": 2}],
+        "victims": [{"id": 9, "name": "Victim One", "ship_id": 12, "ship": "Ishtar",
+                     "alliance_id": 2, "alliance": "Bravo", "isk": 300000000,
+                     "kill_id": 555, "ago": 2},
+                    {"id": 10, "name": "Victim Two", "ship_id": 12, "ship": "Ishtar",
+                     "alliance_id": 2, "alliance": "Bravo", "isk": 300000000,
+                     "kill_id": 556, "ago": 3},
+                    {"id": 11, "name": "Victim Three", "ship_id": 12, "ship": "Ishtar",
+                     "alliance_id": 2, "alliance": "Bravo", "isk": 300000000,
+                     "kill_id": 557, "ago": 4}],
+    }
+    wormfight = dict(fight, system_id=30000001, name="J100001", sec=-1.0, region="A821-A",
+                     dark=False, alliances=[{"id": 5, "name": "Wormhole"}],
+                     bars=[0] * 12 + [2, 1, 1], trend=1)
+    ended = dict(fight, ended=time.time() - 600, bars=[0] * 12 + [1, 1, 1], trend=1)
     heat = [[30000142, 4, 1, 0], [30004444, 1, 1, 1], [30000144, 3, 1, 0]]
     heat_by = {str(m): heat for m in (15, 30, 60, 180, 360)}
     profiles = {"1": {
@@ -85,12 +109,15 @@ def fixture():
     }}
     fights = {
         "feed_ok": True, "rule": [10, 20], "window": 15, "gang_rule": [3, 40], "gang_window": 30,
-        "exclude": [], "active": [fight, darkfight], "ended": [], "gangs": [gang],
+        "exclude": [], "active": [fight, darkfight, wormfight], "ended": [ended], "gangs": [gang],
+        "camps": [camp],
         "heat": heat, "heat_by": heat_by, "heat_window": 30,
         "heat_periods": ["15", "30", "60", "180", "360"],
         "names": {"30000142": {"name": "Jita", "sec": 0.9, "region": "The Forge"},
                   "30004444": {"name": "Perimeter", "sec": 0.5, "region": "The Forge"},
-                  "30000144": {"name": "Iidoken", "sec": 0.6, "region": "The Forge"}},
+                  "30000144": {"name": "Iidoken", "sec": 0.6, "region": "The Forge"},
+                  "30000145": {"name": "Aunenen", "sec": 0.7, "region": "The Forge"},
+                  "30000001": {"name": "J100001", "sec": -1.0, "region": "A821-A"}},
         "alliance_profiles": profiles,
     }
     map_data = {
@@ -98,10 +125,29 @@ def fixture():
             [30000142, 0, 0, 0.9, "Jita", "The Forge"],
             [30004444, 100, 100, 0.5, "Perimeter", "The Forge"],
             [30000144, 200, 50, 0.6, "Iidoken", "The Forge"],
+            [30000145, 250, 150, 0.7, "Aunenen", "The Forge"],
+            [30000001, 300, 200, -1.0, "J100001", "A821-A"],
         ],
         "gates": [[30000142, 30004444], [30004444, 30000144]],
     }
     return fights, map_data
+
+
+STATUS = {
+    "ok": True, "source": "status.eveonline.com", "url": "https://status.eveonline.com/",
+    "indicator": "none", "description": "All Systems Operational",
+    "tranquility": {"id": "tr", "name": "Tranquility", "status": "operational",
+                    "group": "", "is_group": True},
+    "components": [
+        {"id": "tr", "name": "Tranquility", "status": "operational", "group": "",
+         "is_group": True},
+        {"id": "gs", "name": "Game Server", "status": "operational", "group": "Tranquility",
+         "is_group": False},
+        {"id": "esi", "name": "EVE Swagger Interface (ESI)", "status": "degraded_performance",
+         "group": "", "is_group": False},
+    ],
+    "incidents": [], "scheduled_maintenances": [], "fetched_at": 1,
+}
 
 
 def main():
@@ -114,7 +160,7 @@ def main():
     base = f"http://127.0.0.1:{port}/"
     try:
         with sync_playwright() as p:
-            exe = "/usr/bin/chromium" if Path("/usr/bin/chromium").exists() else None
+            exe = next((c for c in ("/usr/bin/chromium", r"C:\Program Files\Google\Chrome\Application\chrome.exe") if Path(c).exists()), None)
             browser = p.chromium.launch(headless=True, **({"executable_path": exe} if exe else {}))
             errors = []
 
@@ -123,6 +169,21 @@ def main():
                     status=200, content_type="application/json", body=json.dumps(fights)))
                 page.route("**/api/map", lambda r: r.fulfill(
                     status=200, content_type="application/json", body=json.dumps(map_data)))
+                page.route("**/api/status", lambda r: r.fulfill(
+                    status=200, content_type="application/json", body=json.dumps(STATUS)))
+                def news_route(r):
+                    url = r.request.url
+                    title = "Test Patch Notes" if "patch-notes" in url else "Test EVE News"
+                    r.fulfill(status=200, content_type="application/json",
+                              body=json.dumps({"items": [{"title": title,
+                                                          "link": "https://www.eveonline.com/news/view/test"}]}))
+                page.route("**/api/news*", news_route)
+                page.route("**/api/system-kills*", lambda r: r.fulfill(
+                    status=200, content_type="application/json",
+                    body=json.dumps({"system": 30000142, "items": [{
+                        "id": 123, "age": 120, "isk": 1200000000, "ship_id": 10, "ship": "Rifter",
+                        "victim_alliance": "Alpha", "victim_corp": "Corp Alpha",
+                        "attacker_count": 3, "url": "https://zkillboard.com/kill/123/"}]})))
                 page.route("**/images.evetech.net/**", lambda r: r.fulfill(
                     status=200, content_type="image/png", body=PNG_1X1))
                 page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
@@ -133,15 +194,48 @@ def main():
             setup_routes(page)
             page.goto(base, wait_until="networkidle")
             page.wait_for_selector("#list .card")
-            assert page.locator("#list .card").count() == 2, page.locator("#list .card").count()
+            assert page.locator("#list .card").count() == 3, page.locator("#list .card").count()
+            assert page.locator("#list .card.camp").count() == 1
+            assert page.locator("#statCamps").text_content() == "1"
             assert "src=\"app.js\"" in page.content() and "href=\"app.css\"" in page.content()
             assert page.locator("#mapTableWrap table").count() == 1
-            assert page.locator("#mapTableWrap tbody tr").count() >= 2
+            assert page.locator("#mapTableWrap tbody tr").count() >= 3
+            assert "Кемп" in page.locator("#mapTableWrap").text_content()
+            page.locator("#feedPill").hover()
+            page.wait_for_selector("#statusPop:not([hidden])")
+            page.wait_for_selector("#statusPop .status-section")
+            status_text = page.locator("#statusPop").text_content()
+            assert "Статус EVE Online" in status_text and "Все системы работают" in status_text
+            assert "Tranquility" in status_text and "Game Server" in status_text
+            assert "Замедление" in status_text
+            assert page.locator("#feedPill").get_attribute("aria-expanded") == "true"
+            page.keyboard.press("Escape")
+            assert page.locator("#statusPop").is_hidden()
+            assert page.evaluate("document.activeElement.id") == "feedPill"
+            page.locator("#feedPill").focus()
+            page.keyboard.press("Enter")
+            page.wait_for_selector("#statusPop:not([hidden])")
+            page.keyboard.press("Escape")
+            assert page.locator("#statusPop").is_hidden()
+            assert page.evaluate("document.activeElement.id") == "feedPill"
+            assert page.locator("#ticker").is_visible()
+            ticker_text = page.locator("#ticker").inner_text()
+            assert "Test EVE News" in ticker_text
+            assert "сводка" in ticker_text.lower()
+            assert "Jita" in ticker_text and "сторон: 3" in ticker_text
+            assert "система" in ticker_text.lower() and "ганг" in ticker_text.lower()
+            assert "кемп" in ticker_text.lower()
+            assert page.locator('#ticker a[href*="zkillboard.com/system/30000142"]').count() >= 1
+            assert page.locator(".ticker-track").evaluate("el => el.style.animationDuration") != ""
 
             card = page.locator("#list .card").first
+            assert card.locator(".card-sub .card-side").count() == 3
             card.click()
             page.wait_for_timeout(350)
-            assert card.locator(".br-tab").count() == 3
+            assert card.locator(".br-tab").count() == 4
+            assert card.locator(".br-sides .br-side-card").count() == 3
+            assert "стороны боя · 3" in card.inner_text().lower()
+            assert "эффективность" in card.inner_text().lower()
             assert card.locator(".br-bside").count() == 3
             assert "флот в киллмейлах" in card.inner_text().lower()
             card.locator('[data-br-tab="losses"]').click()
@@ -153,26 +247,126 @@ def main():
             assert card.locator(".br-corp-items a").count() >= 1
             card.locator('[data-br-tab="fleet"]').click()
             assert card.locator(".spark i").first.evaluate("el => el.style.height") != ""
+            assert card.locator(".card-share").count() == 1
+            card.locator('[data-br-tab="analytics"]').click()
+            assert "эффективность" in card.inner_text().lower()
+            assert "общий ущерб" in card.inner_text().lower()
+            assert card.locator(".br-ana-row").count() == 3
 
             page.locator("#filterToggle").click()
             assert page.locator("#filterPanel").is_visible()
+            assert page.locator("#filterPanel").get_attribute("aria-modal") == "false"
             assert page.locator("#fDark").is_checked()
             page.locator("#fDark").uncheck()
             page.wait_for_timeout(200)
-            assert page.locator("#list .card").count() == 3
+            assert page.locator("#list .card").count() == 4
             assert "Perimeter" in page.locator("#list").inner_text()
             page.locator("#fDark").check()
+            page.locator("#fCamps").uncheck()
+            page.wait_for_timeout(200)
+            assert page.locator("#list .card.camp").count() == 0
+            assert page.locator("#statCamps").text_content() == "0"
+            page.locator("#fCamps").check()
+            page.wait_for_timeout(200)
+            assert page.locator("#list .card.camp").count() == 1
+            assert page.locator("#list").inner_text().find("J100001") < 0
+            page.locator("#fWorms").check()
+            page.wait_for_timeout(200)
+            assert "J100001" in page.locator("#list").inner_text()
+            page.locator("#fWorms").uncheck()
+            page.locator("#fShip").select_option("Muninn")
+            page.wait_for_timeout(200)
+            assert page.locator("#mapTableWrap tbody tr").count() == 1
+            assert "Активен 1 фильтр" in page.locator("#fShown").inner_text()
+            ticker_filtered = page.locator("#ticker").inner_text()
+            assert "корабль «Muninn»" in ticker_filtered
+            assert "Iidoken" not in ticker_filtered
+            page.locator("#presetName").fill("Тяжёлые")
+            page.locator("#presetSave").click()
+            assert page.locator("#presetList .preset-apply").count() == 1
+            page.locator("#clearFilter").click()
+            page.wait_for_timeout(100)
+            assert "Фильтр" not in page.locator("#ticker").inner_text()
+            page.locator("#presetList .preset-apply").first.click()
+            page.wait_for_timeout(200)
+            assert page.locator("#fShip").input_value() == "Muninn"
+            page.locator("#presetList .preset-del").first.click()
+            assert page.locator("#presetList .preset-apply").count() == 0
+            page.locator("#clearFilter").click()
+            page.locator('[data-news-cat="patch-notes"]').click()
+            page.wait_for_timeout(250)
+            assert "Test Patch Notes" in page.locator("#ticker").inner_text()
             page.locator("#filterDone").click()
+            page.locator('[data-feed-mode="history"]').click()
+            page.wait_for_timeout(200)
+            assert page.locator("#list .card").count() == 1
+            assert "завершён" in page.locator("#list").inner_text().lower()
+            assert page.locator("#historyCount").inner_text() == "1"
+            page.locator('[data-feed-mode="active"]').click()
+            page.wait_for_selector("#list .card")
+            camp_card = page.locator("#list .card.camp").first
+            camp_card.locator(".card-meta").click()
+            page.wait_for_timeout(300)
+            camp_text = camp_card.inner_text()
+            assert "Pilot Alpha" in camp_text and "Victim One" in camp_text
+            assert camp_card.locator(".camp-victim").count() == 3
+            assert camp_card.locator('a.camp-pill[href*="zkillboard.com/character/7"]').count() == 1
+            assert camp_card.locator('a.camp-victim[href*="zkillboard.com/kill/555"]').count() == 1
+            camp_card.locator(".card-meta").click()
+            page.wait_for_timeout(150)
 
+            page.evaluate("pickOrigin(30000142)")
+            page.evaluate("openMapPop(30000142, 140, 140)")
+            page.wait_for_selector("#mapPop:not([hidden])")
+            page.wait_for_selector("#popKillsBody .kill-row")
+            assert "последние киллы системы" in page.locator("#mapPop").inner_text().lower()
+            assert "Rifter" in page.locator("#mapPop").inner_text()
+            assert page.evaluate("document.activeElement.id") == "mapPop"
+            page.locator("#mapPop [data-share-system]").click()
+            page.wait_for_selector("#toast:not([hidden])")
+            page.keyboard.press("Escape")
+            assert page.locator("#mapPop").is_hidden()
+            assert page.evaluate("gangPath([30000142,30000144])") == [30000142, 30004444, 30000144]
+            assert "2</b> прыжка по вратам" in page.evaluate("detailHtml(st.gangs[0],'g')")
+            page.evaluate("openMapPop(30000144, 140, 140)")
+            page.wait_for_selector("#mapPop:not([hidden])")
+            assert "Маршрут" in page.locator("#mapPop").inner_text()
+            assert "2 прыжка по вратам" in page.locator("#mapPop").inner_text()
+            assert page.locator("#mapPop a[href*='evemaps.dotlan.net/route/']").count() >= 1
+            page.keyboard.press("Escape")
             page.locator("#map").focus()
             page.evaluate("openMapPop(30000142, 140, 140)")
             page.wait_for_selector("#mapPop:not([hidden])")
-            assert page.evaluate("document.activeElement.id") == "mapPop"
             page.locator('#mapPop [data-br-tab="corps"]').click()
             assert "Dotlan" in page.locator("#mapPop").inner_text()
+            assert page.evaluate("document.activeElement.dataset.brTab") == "corps"
             page.keyboard.press("Escape")
             assert page.locator("#mapPop").is_hidden()
             assert page.evaluate("document.activeElement.id") == "map"
+
+            page.locator('[data-feed-mode="history"]').click()
+            page.wait_for_timeout(150)
+            assert page.locator("#list .card").count() == 1
+            pos = page.evaluate("""() => {
+                const s = sys.get(30000142), r = cv.getBoundingClientRect();
+                return {x: r.left + view.x + s.x * view.k, y: r.top + view.y + s.y * view.k};
+            }""")
+            page.mouse.click(pos["x"], pos["y"])
+            page.wait_for_selector('#list .card.is-open.is-selected[data-id="30000142"]')
+            assert page.locator('[data-feed-mode="active"]').get_attribute("aria-selected") == "true"
+            assert page.locator("#mapPop").is_visible()
+            assert page.locator('#list .card.is-open[data-id="30000142"]').evaluate(
+                "el => el.classList.contains('is-selected')")
+            page.keyboard.press("Escape")
+
+            page.goto(base + "?k=fight", wait_until="networkidle")
+            page.wait_for_selector("#filterPanel")
+            assert page.locator("#filterPanel").is_visible()
+            assert page.evaluate("document.activeElement.id") != "filterClose"
+
+            page.goto(base + "?s=30000142&share=1", wait_until="networkidle")
+            page.wait_for_selector("#list .card.is-open")
+            assert "30000142" in page.evaluate("shareUrl(30000142)") and "share=1" in page.evaluate("shareUrl(30000142)")
 
             assert not errors, errors
             ctx.close()
@@ -186,14 +380,32 @@ def main():
             mpage.on("pageerror", lambda e: merrors.append(str(e)))
             mpage.goto(base, wait_until="networkidle")
             mpage.wait_for_selector("#list .card")
-            widths = mpage.evaluate("[document.documentElement.scrollWidth, innerWidth]")
+            widths = mpage.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
             assert widths[0] <= widths[1] + 1, widths
+            assert mpage.locator("#ticker").is_visible()
             mpage.locator("#filterToggle").click()
             assert mpage.locator("#filterPanel").is_visible()
+            assert mpage.locator("#filterPanel").get_attribute("aria-modal") == "true"
+            assert mpage.locator("#filterScrim").is_visible()
+            assert mpage.evaluate("document.body.classList.contains('filter-open')")
+            assert mpage.evaluate("document.activeElement.id") == "filterClose"
+            mpage.keyboard.press("Escape")
+            mpage.wait_for_timeout(400)
+            assert mpage.locator("#filterPanel").is_hidden()
+            assert mpage.evaluate("document.activeElement.id") == "filterToggle"
+            mpage.locator("#filterToggle").click()
             mpage.locator("#filterDone").click()
+            mpage.locator("#feedPill").click()
+            mpage.wait_for_selector("#statusPop:not([hidden])")
+            mpage.wait_for_selector("#statusPop .status-section")
+            widths = mpage.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
+            assert widths[0] <= widths[1] + 1, widths
+            mpage.keyboard.press("Escape")
+            assert mpage.locator("#statusPop").is_hidden()
             mpage.locator("#list .card").first.click()
             mpage.wait_for_timeout(300)
-            assert mpage.locator("#list .card").first.locator(".br-tab").count() == 3
+            assert mpage.locator("#list .card").first.locator(".br-tab").count() == 4
+            assert mpage.locator("#list .card.camp").count() == 1
             assert not merrors, merrors
             mobile.close()
             browser.close()
@@ -204,4 +416,14 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        import traceback
+        text = traceback.format_exc()
+        frames = [f for f in traceback.extract_tb(sys.exc_info()[2])
+                  if f.filename.endswith("e2e_ui.py")]
+        line = frames[-1].lineno if frames else 0
+        msg = " | ".join(x.strip() for x in text.strip().splitlines()[-6:])[:1800]
+        print(f"::error file=tests/e2e_ui.py,line={line}::{msg}")
+        raise
