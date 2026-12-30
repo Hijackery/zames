@@ -76,7 +76,7 @@
             <span>Фильтры</span><b id="filterCount" hidden>0</b>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
           </button>
-          <button type="button" class="help-btn" id="helpBtn" aria-expanded="false" aria-controls="helpBox" title="Как считаются бои, ганги и кемпы" aria-label="Как считаются бои, ганги и кемпы">?</button>
+          <button type="button" class="help-btn" id="helpBtn" aria-expanded="false" aria-controls="helpModal" aria-haspopup="dialog" title="Справка по карте и ленте" aria-label="Справка по карте и ленте">?</button>
         </div>
       </div>
       <div class="feed-tabs" role="tablist" aria-label="Активные события и история">
@@ -134,8 +134,9 @@
         <ol class="stats-top" id="statsTop"></ol>
       </div>
       <p class="summary" id="sum">Загружаю данные…</p>
-      <div class="help-box" id="helpBox" hidden></div>
-      <div class="search-block">
+      <section class="filter-block" aria-labelledby="originTitle">
+        <h3 class="filter-block-title" id="originTitle">Точка отсчёта</h3>
+        <div class="search-block">
         <label class="field-label" id="searchLabel" for="search">Точка отсчёта</label>
         <div class="search-wrap">
           <input id="search" type="search" role="combobox" placeholder="Система, бой, альянс или корп" autocomplete="off" spellcheck="false" aria-expanded="false" aria-haspopup="listbox" aria-controls="suggest" aria-autocomplete="list" disabled>
@@ -148,7 +149,10 @@
           <input id="radius" type="range" min="0" max="60" step="1" value="0" aria-label="Не дальше N прыжков от выбранной системы; 0 — вся карта" aria-describedby="radiusNote">
         </div>
         <p class="field-note" id="radiusNote" hidden>Выберите систему в «Точке отсчёта» — тогда радиус применится к ней. Сейчас показана вся карта.</p>
-      </div>
+        </div>
+      </section>
+      <section class="filter-block" aria-labelledby="filtersTitle">
+        <h3 class="filter-block-title" id="filtersTitle">Фильтры</h3>
       <div class="filters">
         <div class="filter-row">
           <span class="field-label">Тип</span>
@@ -167,6 +171,8 @@
             <button type="button" data-sec="null" aria-pressed="false">Нулевой</button>
           </div>
         </div>
+        <details class="filter-fold" open>
+          <summary>Дополнительные условия <span class="fold-note">пилоты, ISK, регион, альянс, корабль</span></summary>
         <div class="adv-grid">
           <div class="adv-field">
             <label for="fPilots">Мин. пилотов <output id="oPilots" for="fPilots">любое</output></label>
@@ -198,13 +204,22 @@
           </div>
           <div class="adv-field full">
             <label for="fShip">Корабль</label>
-            <select id="fShip" aria-label="Фильтр по кораблю"><option value="">любой</option></select>
+            <div class="ship-filter-row">
+              <select id="fShip" aria-label="Фильтр по кораблю"><option value="">любой</option></select>
+              <button type="button" class="cap-toggle" id="fCapital" aria-pressed="false" title="Только события, где участвовали капиталы: дредноуты, карьеры, FAX, суперкарьеры, титаны, Rorqual, лансеры и командные карьеры">Капиталы</button>
+            </div>
+            <p class="field-note cap-note" id="capNote" hidden>Только события с капиталами: дредноуты, карьеры, FAX, суперкарьеры, титаны, Rorqual, лансеры, командные карьеры.</p>
           </div>
         </div>
+        </details>
+      </div>
+      </section>
+      <section class="filter-block" aria-labelledby="layersTitle">
+        <h3 class="filter-block-title" id="layersTitle">Слои карты</h3>
         <label class="check-row" for="fDark"><input id="fDark" type="checkbox" data-alliance-id="99004804" checked><span>Исключать альянс DarkSide</span></label>
         <label class="check-row" for="fCamps"><input id="fCamps" type="checkbox" checked><span>Показывать кемпы</span></label>
         <label class="check-row" for="fWorms"><input id="fWorms" type="checkbox"><span>Показывать червоточины</span></label>
-      </div>
+      </section>
       <section class="presets" aria-labelledby="presetsTitle">
         <div class="presets-head"><h3 id="presetsTitle">Пресеты фильтров</h3><span class="presets-note" id="presetNote" role="status" aria-live="polite"></span></div>
         <div class="preset-save">
@@ -214,6 +229,8 @@
         </div>
         <div class="preset-list" id="presetList"></div>
       </section>
+      <section class="filter-block feed-pref" aria-labelledby="feedPrefTitle">
+      <h3 class="filter-block-title" id="feedPrefTitle">Лента и бегущая строка</h3>
       <section class="news-pref" aria-labelledby="newsCatTitle">
         <div class="presets-head"><h3 id="newsCatTitle">Новости EVE</h3><span class="presets-note">в бегущей строке</span></div>
         <div class="seg" id="newsTabs" role="group" aria-label="Категория новостей">
@@ -233,6 +250,7 @@
           <button type="button" data-ticker-cat="news" aria-pressed="true" title="Новости EVE Online">Новости</button>
         </div>
       </section>
+      </section>
     </div>
     <div class="filter-foot">
       <span class="adv-count" id="fShown">Фильтры не заданы</span>
@@ -242,6 +260,19 @@
       </div>
     </div>
   </aside>
+  <div class="help-backdrop" id="helpBackdrop" hidden></div>
+  <section class="help-modal" id="helpModal" role="dialog" aria-modal="true" aria-labelledby="helpTitle" tabindex="-1" hidden>
+    <div class="help-head">
+      <div class="drawer-title">
+        <h2 id="helpTitle">Справка по карте и ленте</h2>
+        <p>Как считаются события и как читать карточки</p>
+      </div>
+      <button type="button" class="drawer-close" id="helpClose" aria-label="Закрыть справку" title="Закрыть">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg>
+      </button>
+    </div>
+    <div class="help-body" id="helpBox"></div>
+  </section>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 <script src="app.js"></script>

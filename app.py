@@ -49,6 +49,14 @@ NEWS_TTL = 30 * 60
 PLEX_TYPE_ID = int(os.getenv("PLEX_TYPE_ID", 44992))
 MARKET_TTL = max(60, int(os.getenv("MARKET_TTL", 300)))
 MARKET_ITEMS = [(PLEX_TYPE_ID, "PLEX"), (40520, "Large Skill Injector")]
+# SDE 20261217: группы Titan, Dreadnought, Carrier, Supercarrier, Capital Industrial Ship,
+# Force Auxiliary, Lancer Dreadnought и Command Carrier.
+CAPITAL_TYPES = frozenset((
+    671, 3514, 3764, 11567, 19720, 19722, 19724, 19726, 22852, 23757, 23773, 23911,
+    23913, 23915, 23917, 23919, 24483, 28352, 37604, 37605, 37606, 37607, 42124, 42125,
+    42126, 42241, 42242, 42243, 45645, 45647, 45649, 52907, 73787, 73790, 73792, 73793,
+    77281, 77283, 77284, 77288, 78576, 87381, 92822, 92823, 92824, 92825,
+))
 ESI_MARKET_PRICES = f"{ESI}/latest/markets/prices/?datasource=tranquility"
 DOTLAN_ENABLED = os.getenv("DOTLAN_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off")
 MAX_SESSIONS = int(os.getenv("MAX_SESSIONS", 500))
@@ -1755,6 +1763,7 @@ def build_fights(now=None):
                 "gang_rule": [GANG_MIN, GANG_MAX], "gang_window": hw,
                 "exclude": sorted(EXCLUDE),
                 "market": market_snapshot(now), "hour": hour_activity(now),
+                "capitals": sorted(CAPITAL_TYPES),
                 "eve": {"indicator": sc.get("indicator"), "description": sc.get("description")},
                 "active": sorted(map(view, active.values()), key=lambda f: -f["kills"]),
                 "ended": [view(f) for f in ended], "gangs": gangs(now), "camps": camps(now),

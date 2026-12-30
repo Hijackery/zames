@@ -911,6 +911,19 @@ class NewLayerTests(Base):
         self.assertEqual(data["hour"]["kills"], 1)
         self.assertIn("indicator", data["eve"])
 
+    def test_capital_types_exposed_in_fights_payload(self):
+        self.assertIsInstance(app.CAPITAL_TYPES, frozenset)
+        for tid in (671, 19720, 28352):
+            self.assertIn(tid, app.CAPITAL_TYPES)
+        self.assertGreaterEqual(len(app.CAPITAL_TYPES), 40)
+        now = time.time()
+        app.recent = {1: {5: self._kill(5, now - 60, {7, 8})}}
+        app.status["last_ok"] = now
+        data = json.loads(app.build_fights(now)["raw"])
+        self.assertEqual(data["capitals"], sorted(app.CAPITAL_TYPES))
+        for tid in (671, 19720, 28352):
+            self.assertIn(tid, data["capitals"])
+
     def test_stats_endpoint_and_sse_stream(self):
         now = time.time()
         app.RATE_LIMIT_PER_MIN, app.RATE_BURST = 600, 100
@@ -965,6 +978,9 @@ class StaticUiContractTests(unittest.TestCase):
                        'id="mapFull"', 'title="Карта на весь экран"', 'id="mapFilter"',
                        'id="brandHome" href="/"', 'id="tickerCats"', 'data-ticker-cat="market"',
                        'data-layer="camps"', 'data-layer="worms"', 'data-layer="dark"',
+                       'id="fCapital"', 'id="capNote"', 'class="filter-fold" open',
+                       'id="helpModal"', 'id="helpBackdrop"', 'id="helpClose"',
+                       'class="ship-filter-row"', 'class="filter-block-title"',
                        "Исключать альянс DarkSide"):
             self.assertIn(needle, html)
         for needle in ("function battleReport", "function mapPopContent",
@@ -995,7 +1011,13 @@ class StaticUiContractTests(unittest.TestCase):
                        "st.eve", "PLEX", "Ущерб", "function toggleMapFull", "function syncMapFull",
                        "fullscreenchange", "requestFullscreen", "mountFilterForFullscreen",
                        "function toggleMapFull", "TICKER_CATS", "tickerCatOf", "syncTickerCats",
-                       "zames-ticker-cats-v1", "Рекорд", "Альянсы", "cat:'news'"):
+                       "zames-ticker-cats-v1", "Рекорд", "Альянсы", "cat:'news'",
+                       "function syncCapitals", "function capitalInfo", "function eventCapCount",
+                       "adv.capital", "q.set('cap','1')", "data-cap-filter", "data-filter-ally",
+                       "data-filter-ship", "data-focus-map", "function cardKindTag",
+                       "function cardHeadHtml", "function eventCardHtml",
+                       "function applyQuickFilter", "function showEventOnMap",
+                       "function scrollCardIntoView", "function renderHelp", "helpReturnFocus"):
             self.assertIn(needle, js)
         self.assertIn(".sr-only", css)
         self.assertIn(".br-tabs", css)
@@ -1007,7 +1029,10 @@ class StaticUiContractTests(unittest.TestCase):
                        ".stats-bars", ".map-toggles", ".bar-stack", ".to-map", "html.calm",
                        ".card-fc", ".fc-pill", ".fc-jumps", ".fc-eff", ".fc-route", ".fc-danger",
                        ".map-stage:fullscreen", ".is-fullscreen", ".map-tools .map-filter",
-                       ".ticker-cats", "a.brand-mark:hover"):
+                       ".ticker-cats", "a.brand-mark:hover",
+                       ".help-modal", ".help-backdrop", ".help-body", ".cap-toggle", ".cap-note",
+                       ".ship-filter-row", ".card-tag", ".tag-fight", ".tag-gang", ".tag-done",
+                       ".fc-caps", ".filter-block", ".filter-fold", ".fold-note"):
             self.assertIn(needle, css)
         app_py = (root / "app.py").read_text(encoding="utf-8")
         self.assertIn("def parse_eve_news", app_py)
@@ -1030,6 +1055,8 @@ class StaticUiContractTests(unittest.TestCase):
         self.assertIn("def parse_eve_status", app_py)
         self.assertIn('path == "/api/status"', app_py)
         self.assertIn("CAMP_WINDOW", app_py)
+        self.assertIn("CAPITAL_TYPES", app_py)
+        self.assertIn('"capitals":', app_py)
         self.assertIn("def system_kills", app_py)
         self.assertIn('path == "/api/system-kills"', app_py)
         self.assertEqual(js.count("function battleReport"), 1)

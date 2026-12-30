@@ -18,7 +18,21 @@ let st={loaded:false,error:false,active:[],gangs:[],camps:[],heat:[],heat_by:nul
 let feedMode='active';
 let view={k:1,x:0,y:0},anim=null,raf=0;
 let kind='all',secSet=new Set(),darkExcluded=true;
-const adv={pilots:0,kills:0,isk:0,region:'',ally:'',corp:'',heat:30,ship:''};
+const adv={pilots:0,kills:0,isk:0,region:'',ally:'',corp:'',heat:30,ship:'',capital:false};
+let capitalSet=new Set();
+function syncCapitals(){if(st&&Array.isArray(st.capitals)&&st.capitals.length) capitalSet=new Set(st.capitals.map(Number))}
+function capitalInfo(o){
+  const out=new Map();if(!capitalSet.size) return out;
+  const sh=(o&&o.ships)||{},lists=[sh.lost,sh.used];
+  for(const side of sh.battle_sides||[]) lists.push(side.ships_lost,side.ships_used);
+  for(const list of lists) for(const t of list||[]){
+    const id=+((t&&t.id)||0);if(!capitalSet.has(id)) continue;
+    const n=+((t&&t.n)||1),prev=out.get(id);
+    if(!prev||n>prev.n) out.set(id,{n,name:String((t&&t.name)||((st.names&&st.names[id])||id))});
+  }
+  return out;
+}
+function eventCapCount(o){let n=0;for(const v of capitalInfo(o).values()) n+=v.n;return n}
 let showWorms=false,showCamps=true;
 let routeTo=null,hoverCluster=null,statsData=null,statsKey='',statsBusy=false;
 const CLUSTER_ZOOM=1.15;
@@ -39,7 +53,7 @@ let urlRestored=false,restoringUrl=false;
 
 const params=new URLSearchParams(location.search);
 const loginFlag=params.get('login');
-const initialParams={o:params.get('o'),r:params.get('r'),s:params.get('s'),k:params.get('k'),sec:params.get('sec'),mp:params.get('mp'),mk:params.get('mk'),mi:params.get('mi'),rg:params.get('rg'),al:params.get('al'),hr:params.get('hr'),nd:params.get('nd'),sh:params.get('sh'),wh:params.get('wh'),cp:params.get('cp'),cr:params.get('cr'),share:params.get('share')};
+const initialParams={o:params.get('o'),r:params.get('r'),s:params.get('s'),k:params.get('k'),sec:params.get('sec'),mp:params.get('mp'),mk:params.get('mk'),mi:params.get('mi'),rg:params.get('rg'),al:params.get('al'),hr:params.get('hr'),nd:params.get('nd'),sh:params.get('sh'),wh:params.get('wh'),cp:params.get('cp'),cr:params.get('cr'),cap:params.get('cap'),share:params.get('share')};
 if(params.has('login')) history.replaceState(null,'',location.pathname);
 
 function info(id){
@@ -125,6 +139,7 @@ function eventOk(o){
   if(darkExcluded&&o.dark) return false;
   if(o.pilots<adv.pilots||o.kills<adv.kills) return false;
   if(adv.isk&&(o.isk||0)<adv.isk) return false;
+  if(adv.capital&&eventCapCount(o)===0) return false;
   if(adv.ally){
     const q=adv.ally.trim().toLowerCase();
     if(q&&!eventAlliances(o).some(a=>String((a&&a.name)||'').toLowerCase().includes(q))) return false;
@@ -154,6 +169,7 @@ function activeFilterCount(){
   if(adv.ally.trim()) n++;
   if(adv.corp.trim()) n++;
   if(adv.ship.trim()) n++;
+  if(adv.capital) n++;
   if(showWorms) n++;
   if(!showCamps) n++;
   if((adv.heat||30)!==30) n++;
@@ -174,6 +190,7 @@ function filterSummaryText(){
   if(adv.ally.trim()) parts.push(`альянс «${adv.ally.trim()}»`);
   if(adv.corp.trim()) parts.push(`корпорация «${adv.corp.trim()}»`);
   if(adv.ship.trim()) parts.push(`корабль «${adv.ship.trim()}»`);
+  if(adv.capital) parts.push('только с капиталами');
   if((adv.heat||30)!==30) parts.push(`период ${periodShort(adv.heat)}`);
   if(showWorms) parts.push('с червоточинами');
   if(!showCamps) parts.push('кемпы скрыты');
@@ -722,6 +739,12 @@ function fcRow(o,kind){
     parts.push(`<span class="fc-pill fc-danger ${dangerClass(o.danger)}" title="Оценка опасности 0–100: киллы, уникальные пилоты, повторные жертвы">${o.hot?'горячий · ':''}опасность ${dangerLabel(o.danger)}</span>`);
     if(o.victims_hour!=null) parts.push(`<span class="fc-pill fc-hour" title="Жертвы этого кемпа в системе за последний час">жертв за час: <b>${+o.victims_hour||0}</b></span>`);
   }
+  const caps=capitalInfo(o);
+  if(caps.size){
+    const arr=[...caps.values()].sort((a,b)=>b.n-a.n);
+    const label=arr.slice(0,2).map(c=>`${c.name}${c.n>1?' ×'+c.n:''}`).join(' · ')+(arr.length>2?` +${arr.length-2}`:'');
+    parts.push(`<button type="button" class="fc-pill fc-caps" data-cap-filter="1" title="${esc(arr.map(c=>c.name+' ×'+c.n).join(', '))} — нажмите, чтобы показать только события с капиталами">капиталы: ${esc(label)}</button>`);
+  }
   const html=parts.filter(Boolean).join('');
   return html?`<span class="card-fc">${html}</span>`:'';
 }
@@ -895,7 +918,7 @@ function loadPopupKills(id){
 }
 function shipHtml(list){
   if(!list||!list.length) return '<span class="ship-empty">нет данных</span>';
-  return list.map(t=>`<span class="ship-row"><img class="ship-ico" src="https://images.evetech.net/types/${+t.id}/icon?size=32" width="22" height="22" loading="lazy" alt="" referrerpolicy="no-referrer"><span class="ship-name" title="${esc(t.name)}">${esc(t.name)}</span><span class="ship-n">×${+t.n}</span></span>`).join('');
+  return list.map(t=>`<button type="button" class="ship-row" data-filter-ship="${esc(t.name)}" title="Показать события с кораблём ${esc(t.name)}"><img class="ship-ico" src="https://images.evetech.net/types/${+t.id}/icon?size=32" width="22" height="22" loading="lazy" alt="" referrerpolicy="no-referrer"><span class="ship-name" title="${esc(t.name)}">${esc(t.name)}</span><span class="ship-n">×${+t.n}</span></button>`).join('');
 }
 function battleReport(o){
   const sh=o.ships||{},lost=sh.lost||[],used=sh.used||[],sides=sh.battle_sides||[];
@@ -1034,7 +1057,8 @@ function campCompositionHtml(o){
     </div>
   </div>`;
 }
-function detailHtml(o,cardKind){
+function detailHtml(o,cardKind,opts){
+  opts=opts||{};
   const sh=o.ships||{lost:[],used:[]};
   const url=zkUrl(+o.system_id||0);
   const lost=sh.lost||[],used=sh.used||[];
@@ -1060,7 +1084,9 @@ function detailHtml(o,cardKind){
   if(o.ended) rows.push(row('Завершён',esc(relAgo(Date.now()/1000-(+o.ended||0)))));
   const report=isCamp?campCompositionHtml(o):battleReport(o);
   const sid=+o.system_id||0,src=routeSource(),rtBtn=src&&src!==sid?`<button type="button" class="ghost-btn card-route" data-map-route="${sid}" aria-pressed="${routeTo===sid}">${routeTo===sid?'Скрыть маршрут':'Маршрут на карте'}</button>`:'';
-  return `<div class="card-stats">${amount.map(([l,v])=>`<div><span>${l}</span><b>${esc(v)}</b></div>`).join('')}</div>${report}${rows.length?`<div class="card-detail">${rows.join('')}</div>`:''}<div class="card-links"><a class="zk-link" href="${url}" target="_blank" rel="noopener noreferrer">Открыть на zKillboard ↗</a><button type="button" class="ghost-btn card-share" data-share-system="${sid}">Поделиться</button>${rtBtn}<button type="button" class="ghost-btn card-export" data-export="json" data-export-kind="${cardKind}" data-export-id="${sid}" title="Скачать событие в JSON">JSON</button><button type="button" class="ghost-btn card-export" data-export="text" data-export-kind="${cardKind}" data-export-id="${sid}" title="Скопировать краткий отчёт">Копировать отчёт</button><span class="card-hint">клик по названию — zKillboard</span></div>`;
+  const mapBtn=opts.popup?'':`<button type="button" class="ghost-btn card-onmap" data-focus-map="${sid}" title="Показать систему на карте">На карте</button>`;
+  const hint=opts.popup?'':'<span class="card-hint">клик по стороне или кораблю — фильтр</span>';
+  return `<div class="card-stats">${amount.map(([l,v])=>`<div><span>${l}</span><b>${esc(v)}</b></div>`).join('')}</div>${report}${rows.length?`<div class="card-detail">${rows.join('')}</div>`:''}<div class="card-links"><a class="zk-link" href="${url}" target="_blank" rel="noopener noreferrer">Открыть на zKillboard ↗</a><button type="button" class="ghost-btn card-share" data-share-system="${sid}">Поделиться</button>${mapBtn}${rtBtn}<button type="button" class="ghost-btn card-export" data-export="json" data-export-kind="${cardKind}" data-export-id="${sid}" title="Скачать событие в JSON">JSON</button><button type="button" class="ghost-btn card-export" data-export="text" data-export-kind="${cardKind}" data-export-id="${sid}" title="Скопировать краткий отчёт">Копировать отчёт</button>${hint}</div>`;
 }
 function cardMore(o,cardKind){
   return `<div class="card-more"><div class="card-more-in">${detailHtml(o,cardKind)}</div></div>`;
@@ -1068,7 +1094,11 @@ function cardMore(o,cardKind){
 function cardSideChips(o){
   const sides=((o.ships||{}).battle_sides||[]);
   if(sides.length<2) return '';
-  return `<span class="card-sides" aria-label="Стороны боя">${sides.map((side,idx)=>`<span class="card-side" data-side="${idx%4}" title="${esc(side.name||'Без альянса')}"><i>${idx+1}</i><span>${esc(side.name||'Без альянса')}</span></span>`).join('')}</span>`;
+  return `<span class="card-sides" aria-label="Стороны боя">${sides.map((side,idx)=>{
+    const name=String(side.name||'Без альянса'),can=name&&name!=='Без альянса';
+    const attrs=can?` data-filter-ally="${esc(name)}" title="Фильтр по альянсу ${esc(name)}"`:' title="Без альянса"';
+    return `<button type="button" class="card-side" data-side="${idx%4}"${attrs}><i>${idx+1}</i><span>${esc(name)}</span></button>`;
+  }).join('')}</span>`;
 }
 function eventSummary(o,isGang){
   if(eventKind(o)==='c'){
@@ -1076,12 +1106,13 @@ function eventSummary(o,isGang){
     const span=o.minutes>0?`удержание ${durText(o.minutes)}`:'';
     const top=topShipText((o.ships||{}).used,3);
     const victims=(o.victims||[]).slice(0,3).map(v=>v.name).filter(Boolean);
+    const top1=topShipText((o.ships||{}).used,1);
     const facts=[span,ago];
     if(top) facts.push(`флот: ${esc(top)}`);
     if(victims.length) facts.push(`жертвы: ${esc(victims.join(', '))}${(o.victims||[]).length>3?'…':''}`);
     return {
       meta:`<span><b>${+o.pilots||0}</b> ${plural(+o.pilots||0,'пилот','пилота','пилотов')}</span><span><b>${+o.kills||0}</b> ${plural(+o.kills||0,'килл','килла','киллов')}</span><span><b>${isk(o.isk)}</b> ISK</span><span class="trend">${esc(ago)}</span>`,
-      sub:`<span class="card-allies">${allies(o.alliances)||'&nbsp;'}</span><span class="trail-count">${o.hot?'горячий кемп':'кемп'}</span>`,
+      sub:`<span class="card-allies">${allies(o.alliances)||'&nbsp;'}</span><span class="trail-count">${esc(top1||'кемп')}</span>`,
       facts:facts.map(x=>`<span>${x}</span>`).join('')
     };
   }
@@ -1110,57 +1141,43 @@ function eventSummary(o,isGang){
     facts:facts.map(x=>`<span>${x}</span>`).join('')
   };
 }
-function cardFight(f){
-  const sid=+f.system_id||0,s=info(sid);
-  const key='f'+sid,sel=selected===sid,open=expandedKey===key;
-  const sm=eventSummary(f,false);
-  return `<div class="card${sel?' is-selected':''}${open?' is-open':''}" role="button" tabindex="0" aria-expanded="${open}" aria-pressed="${sel}" data-id="${sid}" data-key="${key}">
-    <span class="card-head"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><a class="card-name card-zk" href="${zkUrl(sid)}" target="_blank" rel="noopener noreferrer" title="Открыть ${esc(s.name)} на zKillboard">${esc(s.name)}</a><span class="card-region">${esc(s.region||'')}</span><span class="card-caret" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span></span>
-    ${fcRow(f,'f')}
+function cardKindTag(o,kind,ended){
+  if(ended) return '<span class="card-tag tag-done">завершён</span>';
+  if(kind==='c') return `<span class="card-tag camp-tag${o.hot?' hot':''}">${o.hot?'горячий кемп':'кемп'}</span>`;
+  if(kind==='g') return '<span class="card-tag tag-gang">ганг</span>';
+  return '<span class="card-tag tag-fight">бой</span>';
+}
+function cardHeadHtml(o,sid,kind,opts){
+  opts=opts||{};
+  const s=info(sid),tag=opts.popup?'div':'span';
+  const right=opts.popup
+    ?`<button type="button" class="map-pop-close" data-pop-close aria-label="Закрыть карточку" title="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>`
+    :`<span class="card-caret" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span>`;
+  return `<${tag} class="card-head${opts.popup?' map-pop-head':''}"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><a class="card-name card-zk" href="${zkUrl(sid)}" target="_blank" rel="noopener noreferrer" title="Открыть ${esc(s.name)} на zKillboard">${esc(s.name)}</a>${opts.noTag?'':cardKindTag(o,kind,!!opts.ended)}<span class="card-region">${esc(s.region||'')}</span>${right}</${tag}>`;
+}
+function eventCardHtml(o,kind,opts){
+  opts=opts||{};
+  const sid=+o.system_id||0,key=opts.key||((kind==='c'?'c':kind==='g'?'g':'f')+sid);
+  const sel=selected===sid,open=expandedKey===key;
+  const sm=eventSummary(o,kind==='g');
+  const classes=['card'];if(kind==='g') classes.push('gang');if(kind==='c') classes.push('camp');if(opts.ended) classes.push('card-history');if(sel) classes.push('is-selected');if(open) classes.push('is-open');
+  const facts=sm.facts+(opts.ended?`<span>завершён ${esc(opts.endedTxt||relAgo(Date.now()/1000-(+o.ended||0)))}</span>`:'');
+  return `<div class="${classes.join(' ')}" role="button" tabindex="0" aria-expanded="${open}" aria-pressed="${sel}" data-id="${sid}" data-key="${key}">
+    ${cardHeadHtml(o,sid,kind,{ended:!!opts.ended})}
+    ${fcRow(o,kind)}
     <span class="card-meta">${sm.meta}</span>
     <span class="card-sub">${sm.sub}</span>
-    <span class="card-facts">${sm.facts}</span>
-    ${cardMore(f,'f')}
+    <span class="card-facts">${facts}</span>
+    ${cardMore(o,kind)}
   </div>`;
 }
-function cardGang(q){
-  const sid=+q.system_id||0,s=info(sid);
-  const key='g'+sid,sel=selected===sid,open=expandedKey===key;
-  const sm=eventSummary(q,true);
-  return `<div class="card gang${sel?' is-selected':''}${open?' is-open':''}" role="button" tabindex="0" aria-expanded="${open}" aria-pressed="${sel}" data-id="${sid}" data-key="${key}">
-    <span class="card-head"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><a class="card-name card-zk" href="${zkUrl(sid)}" target="_blank" rel="noopener noreferrer" title="Открыть ${esc(s.name)} на zKillboard">${esc(s.name)}</a><span class="card-region">${esc(s.region||'')}</span><span class="card-caret" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span></span>
-    ${fcRow(q,'g')}
-    <span class="card-meta">${sm.meta}</span>
-    <span class="card-sub">${sm.sub}</span>
-    <span class="card-facts">${sm.facts}</span>
-    ${cardMore(q,'g')}
-  </div>`;
-}
-function cardCamp(c){
-  const sid=+c.system_id||0,s=info(sid);
-  const key='c'+sid,sel=selected===sid,open=expandedKey===key;
-  const sm=eventSummary(c,false);
-  return `<div class="card camp${sel?' is-selected':''}${open?' is-open':''}" role="button" tabindex="0" aria-expanded="${open}" aria-pressed="${sel}" data-id="${sid}" data-key="${key}">
-    <span class="card-head"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><a class="card-name card-zk" href="${zkUrl(sid)}" target="_blank" rel="noopener noreferrer" title="Открыть ${esc(s.name)} на zKillboard">${esc(s.name)}</a><span class="camp-tag${c.hot?' hot':''}">${c.hot?'горячий кемп':'кемп'}</span><span class="card-region">${esc(s.region||'')}</span><span class="card-caret" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span></span>
-    ${fcRow(c,'c')}
-    <span class="card-meta">${sm.meta}</span>
-    <span class="card-sub">${sm.sub}</span>
-    <span class="card-facts">${sm.facts}</span>
-    ${cardMore(c,'c')}
-  </div>`;
-}
+function cardFight(f){const sid=+f.system_id||0;return eventCardHtml(f,'f',{key:'f'+sid})}
+function cardGang(q){const sid=+q.system_id||0;return eventCardHtml(q,'g',{key:'g'+sid})}
+function cardCamp(c){const sid=+c.system_id||0;return eventCardHtml(c,'c',{key:'c'+sid})}
 function cardEnded(f,idx){
-  const sid=+f.system_id||0,s=info(sid);
-  const key='e'+sid+'-'+Math.round(+f.ended||0)+'-'+idx,sel=selected===sid,open=expandedKey===key;
-  const sm=eventSummary(f,false);
+  const sid=+f.system_id||0,key='e'+sid+'-'+Math.round(+f.ended||0)+'-'+idx;
   const endedTxt=relAgo(Date.now()/1000-(+f.ended||0));
-  return `<div class="card card-history${sel?' is-selected':''}${open?' is-open':''}" role="button" tabindex="0" aria-expanded="${open}" aria-pressed="${sel}" data-id="${sid}" data-key="${key}">
-    <span class="card-head"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><a class="card-name card-zk" href="${zkUrl(sid)}" target="_blank" rel="noopener noreferrer" title="Открыть ${esc(s.name)} на zKillboard">${esc(s.name)}</a><span class="card-region">${esc(s.region||'')}</span><span class="card-caret" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span></span>
-    <span class="card-meta">${sm.meta}</span>
-    <span class="card-sub">${sm.sub}</span>
-    <span class="card-facts">${sm.facts}<span>завершён ${endedTxt}</span></span>
-    ${cardMore(f,'f')}
-  </div>`;
+  return eventCardHtml(f,'f',{key,ended:true,endedTxt});
 }
 let tickerBase=[],tickerNews=[],tickerKey='',newsLoaded=false,newsBusy=false,newsAgain=false;
 const tickerEl=$('ticker'),tickerGroup=$('tickerGroup'),tickerGroupClone=$('tickerGroupClone');
@@ -1236,6 +1253,7 @@ function syncFilterA11y(){
   for(const el of [document.querySelector('.topbar'),document.querySelector('.workspace')]) if(el) el.inert=filterOpen&&!!mobile;
 }
 function panel(){
+  syncCapitals();
   syncFilterUi();
   renderShipOptions();
   document.querySelectorAll('[data-kind]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.kind===kind));
@@ -1527,6 +1545,8 @@ function syncAdvInputs(){
   if(fpe){fpe.value=String(Math.max(0,HEAT_MIN.indexOf(adv.heat||30)));rangeFill(fpe)}
   if($('fAlly')) $('fAlly').value=adv.ally;
   if($('fCorp')) $('fCorp').value=adv.corp;
+  const capBtn=$('fCapital');if(capBtn) capBtn.setAttribute('aria-pressed',String(!!adv.capital));
+  const capNote=$('capNote');if(capNote) capNote.hidden=!adv.capital;
   syncLayerToggles();
   const fw=$('fWorms');if(fw) fw.checked=showWorms;
   const fc=$('fCamps');if(fc) fc.checked=showCamps;
@@ -1661,7 +1681,7 @@ function clearFilter(){
   origin=null;radius=0;dist=null;selected=null;search.value='';radiusEl.value='0';hideSuggest();
   darkExcluded=true;showWorms=false;showCamps=true;
   kind='all';secSet.clear();
-  adv.pilots=0;adv.kills=0;adv.isk=0;adv.region='';adv.ally='';adv.corp='';adv.ship='';adv.heat=30;
+  adv.pilots=0;adv.kills=0;adv.isk=0;adv.region='';adv.ally='';adv.corp='';adv.ship='';adv.heat=30;adv.capital=false;
   syncAdvInputs();
   updateOriginChip();panel();requestDraw();syncUrl();
 }
@@ -1682,6 +1702,7 @@ function syncUrl(){
   if(adv.ally.trim()) q.set('al',adv.ally.trim());
   if(adv.corp.trim()) q.set('cr',adv.corp.trim());
   if(adv.ship.trim()) q.set('sh',adv.ship.trim());
+  if(adv.capital) q.set('cap','1');
   if(showWorms) q.set('wh','1');
   if(!showCamps) q.set('cp','0');
   const qs=q.toString();
@@ -1702,6 +1723,7 @@ function applyUrlState(){
   adv.ally=String(initialParams.al||'').slice(0,60);
   adv.corp=String(initialParams.cr||'').slice(0,60);
   adv.ship=String(initialParams.sh||'').slice(0,80);
+  adv.capital=initialParams.cap==='1';
   showWorms=initialParams.wh==='1';
   showCamps=initialParams.cp!=='0';
   syncAdvInputs();
@@ -1714,7 +1736,7 @@ function applyUrlState(){
   if(Number.isFinite(sid)&&sys.has(sid)) selected=sid;
   pendingShare=initialParams.share==='1'&&selected!=null;
   darkExcluded=initialParams.nd!=='1';
-  const hasFilters=!!(!darkExcluded||origin||radius>0||kind!=='all'||secSet.size||adv.pilots||adv.kills||adv.isk||adv.region||adv.ally.trim()||adv.corp.trim()||adv.ship.trim()||showWorms||!showCamps||adv.heat!==30);
+  const hasFilters=!!(!darkExcluded||origin||radius>0||kind!=='all'||secSet.size||adv.pilots||adv.kills||adv.isk||adv.region||adv.ally.trim()||adv.corp.trim()||adv.ship.trim()||adv.capital||showWorms||!showCamps||adv.heat!==30);
   restoringUrl=false;
   applyRadius();
   if(hasFilters) setFilterOpen(true,false,false);
@@ -1750,6 +1772,7 @@ function normalizeFilters(f){
       ally:String(a.ally||'').slice(0,60),
       corp:String(a.corp||'').slice(0,60),
       ship:String(a.ship||'').slice(0,80),
+      capital:!!a.capital,
       heat:heat
     }
   };
@@ -1804,12 +1827,42 @@ function deletePreset(index){
 
 function renderHelp(){
   const r=st.rule||[10,20],gr=st.gang_rule||[3,40],win=st.window||15,gwin=st.gang_window||30;
-  $('helpBox').innerHTML=`<b>Крупный бой</b> — от ${r[0]} потерь и ${r[1]} пилотов за ${win} мин.<br><b>Ганг</b> — ${gr[0]}–${gr[1]} пилотов с общими киллами за ${gwin} мин.<br>Кольцо — активный бой, его размер растёт с числом потерь; пятно — потери за выбранный период; линия со стрелками — путь ганга по вратам (точки — системы киллов, стрелки движутся к текущей точке).<br>Секьюрити: ≥0,45 — высокий, 0–0,45 — низкий, ≤0 — нулевой.<br>«Рядом» — в выбранном радиусе; без точки отсчёта — вся карта.<br>Фильтры открываются в отдельном боковом меню «Фильтры»: тип, безопасность (можно несколько), радиус, порог пилотов/потерь/ISK, период потерь (от 15 минут до 6 часов), регион, альянс и корабль; червоточины по умолчанию скрыты и включаются галочкой. Пресеты сохраняют текущий набор в браузере. Фильтры действуют на карту и сводку, а лента показывает все видимые события без остальных фильтров.<br>В ленте есть вкладка «История» — завершённые крупные бои с таймлайном активности. Клик по кольцу боя, линии ганга, тепловому пятну или системе на карте открывает подробную карточку и одновременно переключает ленту на этот бой или ганг (при необходимости — на вкладку «Сейчас» или «История») и прокручивает к карточке. В раскрытой карточке сразу показаны стороны боя отдельными карточками: потери, ISK, эффективность, участие в атаке и топ потерь; в свёрнутой строке стороны видны номерными метками. Ниже — вкладки «Флот», «Потери», «Корпорации» и «Аналитика», а также последние киллы системы. Бегущая строка показывает сводку, активные условия фильтра, топ боёв, гангов и горячих систем со ссылками на zKillboard и обновляется вместе с фильтрами. Название системы и ссылки ведут на zKillboard; для боя можно скопировать ссылку или построить маршрут от выбранной системы.`;
+  const box=$('helpBox');if(!box) return;
+  box.innerHTML=`
+<h3>События</h3>
+<p><b>Крупный бой</b> — от ${r[0]} потерь и ${r[1]} пилотов за ${win} мин. <b>Ганг</b> — ${gr[0]}–${gr[1]} пилотов с общими киллами за ${gwin} мин. <b>Кемп</b> — 2+ общих атакующих и 2+ килла за 10 минут.</p>
+<h3>Карта</h3>
+<p>Кольцо — активный бой, его размер растёт с числом потерь. Пятно — потери за выбранный период. Линия со стрелками — путь ганга по вратам. Секьюрити: ≥0,45 — высокий, 0–0,45 — низкий, ≤0 — нулевой.</p>
+<p>Клик по кольцу, линии ганга, пятну или системе открывает карточку и выделяет событие в ленте: лента переключается на «Сейчас» или «История» и прокручивается к карточке. В полноэкранном режиме карта работает так же, а фильтры открываются кнопкой на карте.</p>
+<h3>Карточки</h3>
+<p>Все карточки — бои, ганги, кемпы, завершённые бои и карточка с карты — устроены одинаково: тип, расстояние по вратам от вашей системы или точки отсчёта, эффективность сторон или опасность, главные цифры и факты. Раскрытая карточка показывает battle report, стороны, вкладки «Флот», «Потери», «Корпорации», «Аналитика» и последние киллы системы. Клик по стороне боя или по кораблю включает фильтр по этому альянсу или кораблю. Кнопки в карточке: маршрут на карте, ссылка на zKillboard, «На карте», «Поделиться», JSON и копирование отчёта.</p>
+<h3>Фильтры</h3>
+<p>Фильтры меняют карту и сводку, а лента показывает все видимые события. Тип, безопасность (можно несколько), «Капиталы» — только события с дредноутами, карьерами, FAX, суперкарьерами, титанами, Rorqual, лансерами и командными карьерами. Дополнительно: радиус от точки отсчёта, пороги пилотов, потерь и ISK, период потерь, регион, альянс, корпорация и корабль. Пресеты сохраняют набор в браузере. Клавиши: / — поиск, F — фильтры, T — тема, Esc — закрыть.</p>
+<h3>Бегущая строка</h3>
+<p>Сводка, события, цены PLEX и Large Skill Injector из ESI, статус Tranquility, ущерб за час с изменением и рекордом, топ альянсов, новости EVE Online и ваша система. В разделе «Бегущая строка» можно включать и выключать группы.</p>`;
 }
+let helpReturnFocus=null;
 function setHelp(open){
-  const box=$('helpBox'),btn=$('helpBtn');
-  if(open){setFilterOpen(true);renderHelp()}
-  box.hidden=!open;btn.setAttribute('aria-expanded',String(open));
+  const modal=$('helpModal'),back=$('helpBackdrop'),btn=$('helpBtn');
+  if(!modal) return;
+  open=!!open;
+  if(open){
+    if(modal.hidden){
+      const ae=document.activeElement;
+      helpReturnFocus=ae&&ae!==document.body?ae:btn;
+    }
+    renderHelp();
+    modal.hidden=false;if(back) back.hidden=false;
+    if(btn) btn.setAttribute('aria-expanded','true');
+    const close=$('helpClose');
+    if(close){try{close.focus({preventScroll:true})}catch(e){close.focus()}}
+  }else{
+    modal.hidden=true;if(back) back.hidden=true;
+    if(btn) btn.setAttribute('aria-expanded','false');
+    const ret=helpReturnFocus&&helpReturnFocus.isConnected?helpReturnFocus:btn;
+    helpReturnFocus=null;
+    if(ret){try{ret.focus({preventScroll:true})}catch(e){}}
+  }
 }
 const filterPanel=$('filterPanel'),filterToggle=$('filterToggle'),filterScrim=$('filterScrim'),filterClose=$('filterClose'),filterBadge=$('filterBadge'),mapFilter=$('mapFilter');
 let filterOpen=false,filterReturnFocus=null;
@@ -1837,7 +1890,6 @@ function setFilterOpen(open,persist,focus){
     renderRegionOptions();requestDraw();
     if(!was&&focus!==false&&filterClose){try{filterClose.focus({preventScroll:true})}catch(e){}}
   }else{
-    if(!$('helpBox').hidden) setHelp(false);
     if(was){
       const ret=filterReturnFocus&&filterReturnFocus.isConnected?filterReturnFocus:filterToggle;
       filterReturnFocus=null;
@@ -1918,6 +1970,7 @@ document.querySelectorAll('[data-feed-mode]').forEach(b=>b.addEventListener('cli
   feedMode=mode;expandedKey=null;panel();
 }));
 $('fShip').addEventListener('change',e=>{adv.ship=e.target.value;panel();requestDraw();syncUrl()});
+const fCapitalEl=$('fCapital');if(fCapitalEl) fCapitalEl.addEventListener('click',()=>{adv.capital=!adv.capital;syncAdvInputs();panel();requestDraw();syncUrl()});
 $('fWorms').addEventListener('change',e=>{showWorms=!!e.target.checked;panel();requestDraw();syncUrl()});
 $('fCamps').addEventListener('change',e=>{showCamps=!!e.target.checked;panel();requestDraw();syncUrl()});
 $('presetSave').addEventListener('click',savePreset);
@@ -1946,13 +1999,15 @@ if(fCorpEl) fCorpEl.addEventListener('input',e=>{
   const v=e.target.value;
   corpTimer=setTimeout(()=>{adv.corp=v;panel();requestDraw();syncUrl()},140);
 });
-$('helpBtn').addEventListener('click',e=>{e.stopPropagation();setHelp($('helpBox').hidden)});
+$('helpBtn').addEventListener('click',e=>{e.preventDefault();e.stopPropagation();setHelp($('helpModal').hidden)});
+const helpCloseBtn=$('helpClose');if(helpCloseBtn) helpCloseBtn.addEventListener('click',()=>setHelp(false));
+const helpBackdropEl=$('helpBackdrop');if(helpBackdropEl) helpBackdropEl.addEventListener('click',()=>setHelp(false));
+const helpModalEl=$('helpModal');if(helpModalEl) helpModalEl.addEventListener('click',e=>{if(e.target===helpModalEl) setHelp(false)});
 $('mapState').addEventListener('click',e=>{
   if(e.target.closest('#mapRetry')){clearTimeout(mapTimer);mapTimer=null;loadMap()}
 });
 document.addEventListener('click',e=>{
   if(!e.target.closest('.search-wrap')&&e.target!==search) hideSuggest();
-  if(!e.target.closest('#helpBox')&&!e.target.closest('#helpBtn')) setHelp(false);
 });
 document.addEventListener('keydown',e=>{
   if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.defaultPrevented){
@@ -1973,6 +2028,17 @@ document.addEventListener('keydown',e=>{
       applyTheme(next);showToast('Тема: '+(THEME_NAMES[next]||next));return;
     }
   }
+  if(e.key==='Tab'&&!$('helpModal').hidden){
+    const hm=$('helpModal');
+    const f=[...hm.querySelectorAll('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])')].filter(el=>!el.disabled&&!el.hidden&&el.offsetParent!==null);
+    if(f.length){
+      const first=f[0],last=f[f.length-1];
+      if(e.shiftKey&&(document.activeElement===first||!hm.contains(document.activeElement))){e.preventDefault();last.focus()}
+      else if(!e.shiftKey&&(document.activeElement===last||!hm.contains(document.activeElement))){e.preventDefault();first.focus()}
+    }
+    return;
+  }
+  if(e.key==='Escape'&&!$('helpModal').hidden){e.preventDefault();setHelp(false);return}
   if(e.key==='Tab'&&filterOpen&&window.matchMedia&&matchMedia('(max-width:760px)').matches){
     const f=[...filterPanel.querySelectorAll('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])')].filter(el=>!el.disabled&&!el.hidden&&el.offsetParent!==null);
     if(f.length){
@@ -1986,7 +2052,6 @@ document.addEventListener('keydown',e=>{
   if(e.key!=='Escape'||e.defaultPrevented) return;
   if(statusPopEl&&!statusPopEl.hidden){e.preventDefault();feedPillEl.focus();closeStatus();return}
   if(!suggestEl.hidden){e.preventDefault();hideSuggest(true);return}
-  if(!$('helpBox').hidden){e.preventDefault();setHelp(false);$('helpBtn').focus();return}
   if(filterOpen){e.preventDefault();setFilterOpen(false);filterToggle.focus();return}
   if(mapPopId!=null){e.preventDefault();closeMapPop();return}
   if(!tip.hidden||hover!=null){e.preventDefault();hover=null;tip.hidden=true;requestDraw();return}
@@ -2080,13 +2145,12 @@ function mapPopContent(id){
   if(ev&&darkExcluded&&ev.dark) ev=null;
   const heat=heatFor(id),s=info(id);
   if(!ev&&!heat) return '';
-  const isGang=!!(ev&&Array.isArray(ev.trail)),isCamp=!!(ev&&eventKind(ev)==='c');
+  const kind=ev?eventKind(ev):'f';
   let body='';
   if(ev){
-    const sm=eventSummary(ev,isGang);
-    const fk=isCamp?'c':isGang?'g':'f';
-    body+=`<div class="map-pop-summary">${fcRow(ev,fk)}<div class="card-meta">${sm.meta}</div><div class="card-sub">${sm.sub}</div><div class="card-facts">${sm.facts}</div></div>`;
-    body+=`<div class="map-pop-detail">${detailHtml(ev,isCamp?'c':isGang?'g':'f')}</div>`;
+    const sm=eventSummary(ev,kind==='g');
+    body+=`<div class="map-pop-summary">${fcRow(ev,kind)}<div class="card-meta">${sm.meta}</div><div class="card-sub">${sm.sub}</div><div class="card-facts">${sm.facts}</div></div>`;
+    body+=`<div class="map-pop-detail">${detailHtml(ev,kind,{popup:true})}</div>`;
   }else{
     body+=`<p class="map-pop-note">Активного боя, ганга или кемпа здесь сейчас нет. Потерь за ${periodShort(adv.heat)}: <b>${heat[1]}</b>, последняя — ${heat[2]} мин назад.</p>`;
   }
@@ -2097,7 +2161,8 @@ function mapPopContent(id){
     ?`<div class="map-pop-actions"><button type="button" class="map-pop-btn primary" data-pop-feed="${id}">Показать в ленте</button>${routeBtn}</div>`
     :`<div class="map-pop-actions"><a class="map-pop-btn" href="${zkUrl(id)}" target="_blank" rel="noopener noreferrer">zKillboard ↗</a><button type="button" class="map-pop-btn" data-share-system="${id}">Поделиться</button>${routeBtn}</div>`;
   const kills=`<div class="kill-feed" id="popKills" data-kills-for="${id}"><div class="kill-head"><b>Последние киллы системы</b><a href="${zkUrl(id)}" target="_blank" rel="noopener noreferrer">все на zKillboard ↗</a></div><div class="kill-body" id="popKillsBody"><span class="kill-empty">Загружаю последние киллы…</span></div></div>`;
-  return `<div class="map-pop-head"><div class="map-pop-title"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><b>${esc(s.name)}</b></div><button type="button" class="map-pop-close" data-pop-close aria-label="Закрыть карточку" title="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button></div><p class="map-pop-sub">${esc(s.region||'вне карты')} · безопасность ${esc(secText(s.sec))}</p>${body}${actions}${kills}`;
+  const head=ev?cardHeadHtml(ev,id,kind,{popup:true}):`<div class="card-head map-pop-head"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><b class="card-name">${esc(s.name)}</b><span class="card-region">${esc(s.region||'')}</span><button type="button" class="map-pop-close" data-pop-close aria-label="Закрыть карточку" title="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button></div>`;
+  return `${head}${body}${actions}${kills}`;
 }
 function renderMapPopPos(){
   if(mapPop.hidden||!mapPopAt) return;
@@ -2137,6 +2202,43 @@ function closeMapPop(){
     try{ret.focus({preventScroll:true})}catch(e){}
   }
 }
+function applyQuickFilter(type,value){
+  value=value==null?'':String(value);
+  if(type==='cap'){adv.capital=true;showToast('Фильтр: только события с капиталами')}
+  else if(type==='ally'&&value&&value!=='Без альянса'){adv.ally=value;showToast(`Фильтр по альянсу «${value}»`)}
+  else if(type==='ship'&&value){adv.ship=value;showToast(`Фильтр по кораблю «${value}»`)}
+  else if(type==='region'&&value){adv.region=value;showToast(`Фильтр по региону «${value}»`)}
+  else return;
+  syncAdvInputs();panel();requestDraw();syncUrl();
+  if(mapPopId!=null) renderMapPop();
+}
+function showEventOnMap(id){
+  id=+id||0;if(!id||!sys.has(id)) return;
+  selected=id;syncUrl();requestDraw();
+  flyTo(id);
+  openMapPop(id,cv.clientWidth/2,cv.clientHeight/2);
+  if(window.matchMedia&&matchMedia('(max-width:760px)').matches){
+    const box=$('mapbox');if(box&&box.scrollIntoView) try{box.scrollIntoView({block:'start',behavior:reduceMotion()?'auto':'smooth'})}catch(e){}
+  }
+  showToast(`Система ${info(id).name} на карте`);
+}
+function scrollCardIntoView(card,block){
+  const list=$('list');if(!card||!list) return;
+  const centered=block==='center';
+  const mobile=window.matchMedia&&matchMedia('(max-width:760px)').matches;
+  if(mapIsFull()||(!mobile&&centered)){
+    const lr=list.getBoundingClientRect(),cr=card.getBoundingClientRect();
+    let dy=0;
+    if(centered||cr.top<lr.top||cr.bottom>lr.bottom) dy=cr.top-lr.top-(lr.height-cr.height)/2;
+    if(!dy) return;
+    const target=list.scrollTop+dy;
+    const calm=document.documentElement.classList.contains('calm')||(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);
+    if(calm||mapIsFull()){list.scrollTop=target;return}
+    try{list.scrollTo({top:target,behavior:'smooth'})}catch(e){list.scrollTop=target}
+    return;
+  }
+  try{card.scrollIntoView({block:block||'nearest',inline:'nearest'})}catch(e){try{card.scrollIntoView()}catch(err){}}
+}
 function toggleCard(el){
   const id=+el.dataset.id,key=el.dataset.key,willOpen=!el.classList.contains('is-open');
   document.querySelectorAll('#list .card.is-open').forEach(c=>{
@@ -2151,7 +2253,7 @@ function toggleCard(el){
     c.classList.toggle('is-selected',on);
     c.setAttribute('aria-pressed',String(on));
   });
-  if(willOpen&&el.scrollIntoView){el.scrollIntoView({block:'nearest'})}
+  if(willOpen) scrollCardIntoView(el,'nearest');
   flyTo(id);requestDraw();syncUrl();
 }
 function mapCardFor(id){
@@ -2189,7 +2291,7 @@ function selectCard(id,more,block){
       if(c!==card){c.classList.remove('is-open');c.setAttribute('aria-expanded','false')}
     });
     card.classList.add('is-open');card.setAttribute('aria-expanded','true');expandedKey=card.dataset.key;
-    if(card.scrollIntoView) card.scrollIntoView({block:block||'nearest'});
+    scrollCardIntoView(card,block||'nearest');
   }
   syncUrl();
 }
@@ -2201,10 +2303,16 @@ function focusFeedSystem(id,open,block){
   const activeHas=hasFeedEvent(st.active,id)||hasFeedEvent(st.gangs,id)||(showCamps&&hasFeedEvent(st.camps,id));
   const historyHas=hasFeedEvent(st.ended,id);
   let card=cardForSelection(id);
-  if(feedMode!=='active'&&activeHas){
+  if(activeHas&&feedMode!=='active'){
     feedMode='active';expandedKey=null;panel();card=cardForSelection(id);
-  }else if(!card&&feedMode!=='history'&&historyHas){
+  }else if(!activeHas&&historyHas&&feedMode!=='history'){
     feedMode='history';expandedKey=null;panel();card=cardForSelection(id);
+  }
+  if(!card&&historyHas&&feedMode!=='history'){
+    feedMode='history';expandedKey=null;panel();card=cardForSelection(id);
+  }
+  if(!card&&activeHas&&feedMode!=='active'){
+    feedMode='active';expandedKey=null;panel();card=cardForSelection(id);
   }
   if(!card) return false;
   selectCard(id,open!==false,block||'nearest');
@@ -2217,6 +2325,10 @@ document.addEventListener('error',e=>{
   img.replaceWith(ph);
 },true);
 mapPop.addEventListener('click',e=>{
+  const cp=e.target.closest('[data-cap-filter]');if(cp){e.preventDefault();e.stopPropagation();applyQuickFilter('cap');return}
+  const fa=e.target.closest('[data-filter-ally]');if(fa){e.preventDefault();e.stopPropagation();applyQuickFilter('ally',fa.dataset.filterAlly);return}
+  const fs=e.target.closest('[data-filter-ship]');if(fs){e.preventDefault();e.stopPropagation();applyQuickFilter('ship',fs.dataset.filterShip);return}
+  const fm=e.target.closest('[data-focus-map]');if(fm){e.stopPropagation();showEventOnMap(+fm.dataset.focusMap);return}
   const sh=e.target.closest('[data-share-system]');if(sh){e.stopPropagation();shareSystem(sh.dataset.shareSystem);return}
   const ex=e.target.closest('[data-export]');if(ex){e.stopPropagation();exportEvent(+ex.dataset.exportId,ex.dataset.exportKind,ex.dataset.export);return}
   const mr=e.target.closest('[data-map-route]');if(mr){e.stopPropagation();toggleMapRoute(+mr.dataset.mapRoute);return}
@@ -2232,6 +2344,10 @@ mapPop.addEventListener('click',e=>{
 });
 document.querySelector('aside').addEventListener('click',e=>{
   if(e.target.closest('a')) return;
+  const cp=e.target.closest('[data-cap-filter]');if(cp){e.preventDefault();e.stopPropagation();applyQuickFilter('cap');return}
+  const fa=e.target.closest('[data-filter-ally]');if(fa){e.preventDefault();e.stopPropagation();applyQuickFilter('ally',fa.dataset.filterAlly);return}
+  const fs=e.target.closest('[data-filter-ship]');if(fs){e.preventDefault();e.stopPropagation();applyQuickFilter('ship',fs.dataset.filterShip);return}
+  const fm=e.target.closest('[data-focus-map]');if(fm){e.stopPropagation();showEventOnMap(+fm.dataset.focusMap);return}
   const sh=e.target.closest('[data-share-system]');if(sh){e.stopPropagation();shareSystem(sh.dataset.shareSystem);return}
   const ex=e.target.closest('[data-export]');if(ex){e.stopPropagation();exportEvent(+ex.dataset.exportId,ex.dataset.exportKind,ex.dataset.export);return}
   const mr=e.target.closest('[data-map-route]');if(mr){e.stopPropagation();toggleMapRoute(+mr.dataset.mapRoute);return}
@@ -2619,7 +2735,7 @@ async function load(){
     renderAuth();updateFeed();renderFeedError();panel();requestDraw();
     if(statusPopEl&&!statusPopEl.hidden) loadStatus(false);
     openPendingShare();
-    if(!$('helpBox').hidden) renderHelp();
+    if(!$('helpModal').hidden) renderHelp();
   }catch(e){
     st.error=true;updateFeed();
     if(!st.loaded) $('sum').textContent='Сервер не отвечает.';
