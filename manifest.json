@@ -1,0 +1,9 @@
+{
+  "name": "Zames",
+  "short_name": "Zames",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0a101c",
+  "theme_color": "#0a101c",
+  "icons": [{"src": "/favicon.ico", "sizes": "any", "type": "image/x-icon"}]
+}

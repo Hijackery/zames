@@ -112,6 +112,25 @@ class BattleSidesTests(Base):
         self.assertEqual({s["kills_lost"] for s in sides}, {1})
         self.assertEqual({s["name"] for s in sides}, {"Alpha", "Bravo", "Charlie"})
 
+    def test_battle_sides_includes_pilot_rows(self):
+        k = full_kill(1, 1, 10, {2: [11]}, v_corp=500)
+        k["victim"] = 9
+        app.pilot_names[9] = "Pilot Nine"
+        sides = app.battle_sides([k])
+        alpha = next(s for s in sides if s["name"] == "Alpha")
+        self.assertEqual(len(alpha["pilots_lost"]), 1)
+        self.assertEqual(alpha["pilots_lost"][0]["id"], 9)
+        self.assertEqual(alpha["pilots_lost"][0]["name"], "Pilot Nine")
+        self.assertEqual(alpha["pilots_lost"][0]["corp_id"], 500)
+        self.assertEqual(alpha["pilots_lost"][0]["ship_id"], 10)
+        # fallback to id when no resolved name
+        k2 = full_kill(2, 2, 11, {3: [12]}, v_corp=600)
+        k2["victim"] = 7
+        with mock.patch.object(app, "esi_names", side_effect=Exception("no network")):
+            sides2 = app.battle_sides([k2])
+        bravo = next(s for s in sides2 if s["name"] == "Bravo")
+        self.assertEqual(bravo["pilots_lost"][0]["name"], "7")
+
     def test_battle_sides_uses_current_fight_evidence_not_global_affinity(self):
         kills = [full_kill(1, 1, 10, {2: [11]}, v_corp=500, att_corps={2: {600}})]
         app.co_attack[(1, 2)] = 999
@@ -1133,8 +1152,9 @@ class StaticUiContractTests(unittest.TestCase):
                        'id="fCapital"', 'id="capNote"', 'class="filter-fold" open',
                        'id="helpModal"', 'id="helpBackdrop"', 'id="helpClose"',
                        'id="whSearch"', 'id="whTimeline"', 'id="whBanner"',
+                       'id="hotspotPanel"', 'id="langToggle"',
                        'id="legendToggle"', 'id="legendBody"',
-                       'class="mode-switch"', 'class="wh-search is-collapsed"', 'class="wh-banner"',
+                       'class="mode-switch"', 'class="wh-search"', 'class="wh-banner"',
                        'class="ship-filter-row"', 'class="filter-block-title"',
                        "Скрыть события альянса DarkSide"):
             self.assertIn(needle, html)
@@ -1168,6 +1188,8 @@ class StaticUiContractTests(unittest.TestCase):
                        "st.eve", "PLEX", "Ущерб", "function toggleMapFull", "function syncMapFull",
                        "fullscreenchange", "requestFullscreen", "mountFilterForFullscreen",
                        "function toggleMapFull", "TICKER_CATS", "tickerCatOf", "syncTickerCats",
+                       "watchedSystems", "exportReportCsv", "renderHotspots", "applyLang",
+                       "pilots_lost",
                        "zames-ticker-cats-v1", "Рекорд", "Альянсы", "cat:'news'",
                        "function syncCapitals", "function capitalInfo", "function eventCapCount",
                        "adv.capital", "q.set('cap','1')", "data-cap-filter", "data-filter-ally",
@@ -1191,7 +1213,8 @@ class StaticUiContractTests(unittest.TestCase):
                        ".ship-filter-row", ".card-tag", ".tag-fight", ".tag-gang", ".tag-done",
                        ".fc-caps", ".filter-block", ".filter-fold", ".fold-note",
                         ".mode-switch", ".wh-banner", ".wh-search", ".wh-item",
-                        ".wh-timeline", ".tour-card", ".tour-overlay", ".legend-head"):
+                        ".wh-timeline", ".tour-card", ".tour-overlay", ".legend-head",
+                        ".hotspot-panel"):
             self.assertIn(needle, css)
         app_py = (root / "app.py").read_text(encoding="utf-8")
         self.assertIn("def parse_eve_news", app_py)
@@ -1201,6 +1224,7 @@ class StaticUiContractTests(unittest.TestCase):
         self.assertIn("def camps", app_py)
         self.assertIn("def loss_stats", app_py)
         self.assertIn("def event_corps", app_py)
+        self.assertIn("pilots_lost", app_py)
         self.assertIn("def parse_market_prices", app_py)
         self.assertIn("def market_loop", app_py)
         self.assertIn("def hour_activity", app_py)

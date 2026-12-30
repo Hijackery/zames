@@ -454,10 +454,8 @@ def main():
             mpage.goto(base + "wormhole", wait_until="networkidle")
             mpage.wait_for_selector("#whSearchPanel:not([hidden])")
             panel = mpage.locator("#whSearchPanel")
-            assert panel.evaluate("el => !!el.closest('.sidebar')")
-            assert panel.evaluate("el => el.classList.contains('is-collapsed')")
-            assert not mpage.locator("#whSearchBody").is_visible()
-            mpage.locator("#whSearchToggle").click()
+            assert panel.evaluate("el => !!el.closest('.map-corner')")
+            assert not panel.evaluate("el => el.classList.contains('is-collapsed')")
             assert mpage.locator("#whSearchBody").is_visible()
             widths = mpage.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
             assert widths[0] <= widths[1] + 1, widths

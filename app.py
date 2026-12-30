@@ -1,5 +1,5 @@
 """Замес: веб-страница о крупных боях в EVE Online. Только stdlib."""
-import base64, gzip, hashlib, html as html_lib, ipaddress, json, math, os, re, secrets, signal, threading, time, urllib.error, urllib.request, xml.etree.ElementTree as ET
+import atexit, base64, gzip, hashlib, html as html_lib, ipaddress, json, math, os, re, secrets, signal, threading, time, urllib.error, urllib.request, xml.etree.ElementTree as ET
 from collections import Counter
 from datetime import datetime, timezone
 from http.cookies import SimpleCookie
@@ -79,6 +79,7 @@ STATE_COMPACT_EVERY = 20
 MAX_STATE_JOURNAL = 4 * 1024 * 1024
 _state_baseline = None
 FULL_ACCESS_FILE = os.path.join(os.path.dirname(STATE_FILE) or ".", "full_access.json")
+RATE_LIMIT_FILE = os.path.join(os.path.dirname(STATE_FILE) or ".", "rate_limits.json")
 full_access_chars = {}
 
 EVE_CLIENT_ID = os.getenv("EVE_CLIENT_ID", "").strip()
@@ -116,6 +117,39 @@ co_attack, hostility = Counter(), Counter()
 state_dirty = threading.Event()
 save_lock = threading.Lock()
 rate_buckets, rate_lock = {}, threading.Lock()
+_rate_last_save = 0.0
+try:
+    with open(RATE_LIMIT_FILE, "r", encoding="utf-8") as _f:
+        _loaded = json.load(_f)
+    if isinstance(_loaded, dict):
+        for _ip, _v in _loaded.items():
+            if isinstance(_v, (list, tuple)) and len(_v) == 2:
+                try:
+                    rate_buckets[str(_ip)] = (float(_v[0]), float(_v[1]))
+                except (TypeError, ValueError):
+                    pass
+except (OSError, ValueError, json.JSONDecodeError):
+    pass
+
+def _save_rate_limits():
+    try:
+        with rate_lock:
+            snapshot = dict(rate_buckets)
+        os.makedirs(os.path.dirname(RATE_LIMIT_FILE) or ".", mode=0o700, exist_ok=True)
+        tmp = RATE_LIMIT_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as _f:
+            json.dump(snapshot, _f, separators=(",", ":"))
+            _f.flush()
+            os.fsync(_f.fileno())
+        os.replace(tmp, RATE_LIMIT_FILE)
+        try:
+            os.chmod(RATE_LIMIT_FILE, 0o600)
+        except OSError:
+            pass
+    except Exception:
+        pass
+
+atexit.register(_save_rate_limits)
 darkside_fails, darkside_lock = {}, threading.Lock()
 metrics_counts = {"requests": 0, "rate_limited": 0, "state_saved": 0, "state_failed": 0, "feed_errors": 0}
 
@@ -1462,6 +1496,14 @@ def battle_sides(kills):
     for k in kills:
         ids.add(k.get("v_ally") or 0)
         ids.update((k.get("att_allyships") or {}).keys())
+    missing = {k.get("victim") for k in kills if k.get("victim") and k.get("victim") not in pilot_names}
+    if missing:
+        try:
+            got = esi_names(missing)
+            with lock:
+                pilot_names.update(got)
+        except Exception:
+            pass
     if not ids:
         return []
     parent = {i: i for i in ids}
@@ -1506,8 +1548,8 @@ def battle_sides(kills):
     groups = {}
 
     def group(root):
-        return groups.setdefault(root, {"ids": set(), "corps": set(), "kills": 0, "isk": 0,
-                                        "lost": Counter(), "used": Counter()})
+        return groups.setdefault(root, {"ids": set(), "corps": set(), "corp_counts": Counter(), "kills": 0, "isk": 0,
+                                        "lost": Counter(), "used": Counter(), "pilots_lost": []})
 
     for k in kills:
         v = k.get("v_ally") or 0
@@ -1516,10 +1558,13 @@ def battle_sides(kills):
             g["ids"].add(v)
         if k.get("v_corp"):
             g["corps"].add(k["v_corp"])
+            g["corp_counts"][k["v_corp"]] += 1
         g["kills"] += 1
         g["isk"] += k.get("isk", 0)
         if k.get("vship"):
             g["lost"][k["vship"]] += 1
+        if k.get("victim"):
+            g["pilots_lost"].append({"id": k["victim"], "corp": k.get("v_corp"), "ship": k.get("vship")})
         for aid, sc in (k.get("att_allyships") or {}).items():
             h = group(find(aid))
             if aid:
@@ -1527,6 +1572,7 @@ def battle_sides(kills):
             h["used"].update(sc)
             for c in (k.get("att_allycorps") or {}).get(aid, ()):
                 h["corps"].add(c)
+                h["corp_counts"][c] += 1
 
     pack = lambda c: [{"id": t, "name": names.get(t, str(t)), "n": n} for t, n in c.most_common()]
     out = []
@@ -1541,9 +1587,15 @@ def battle_sides(kills):
             name = " + ".join(member_names[:2]) + f" + ещё {len(member_names) - 2}"
         corps = sorted(({"id": c, "name": names.get(c, str(c))} for c in g["corps"]),
                        key=lambda x: (x["name"].casefold(), x["id"]))
+        pilots_lost = [{"id": p["id"], "name": pilot_names.get(p["id"], str(p["id"])),
+                        "corp_id": p["corp"], "corp_name": names.get(p["corp"], str(p["corp"])) if p["corp"] else None,
+                        "ship_id": p["ship"], "ship_name": names.get(p["ship"], str(p["ship"])) if p["ship"] else None}
+                       for p in g["pilots_lost"]]
         out.append({"key": root, "name": name,
                     "alliances": [{"id": a, "name": names.get(a, str(a))} for a in member_ids],
-                    "corps": corps, "estimated": True,
+                    "corps": corps, "corp_counts": {str(c): g["corp_counts"].get(c, 0) for c in g["corps"]},
+                    "pilots_lost": pilots_lost,
+                    "estimated": True,
                     "kills_lost": g["kills"], "isk_lost": g["isk"],
                     "lost_total": sum(g["lost"].values()), "used_total": sum(g["used"].values()),
                     "ships_lost": pack(g["lost"]), "ships_used": pack(g["used"])})
@@ -1969,7 +2021,7 @@ def esi_authed(path, sess):
     req = urllib.request.Request(ESI + path, headers={
         "User-Agent": UA, "Authorization": "Bearer " + sess["access_token"],
         "X-Compatibility-Date": "2026-08-01"})
-    with urllib.request.urlopen(req, timeout=15) as r:
+    with urllib.request.urlopen(req, timeout=20) as r:
         return json.load(r)
 
 
@@ -2096,8 +2148,16 @@ def rate_allow(ip, now=None):
         tokens = min(cap, tokens + max(0.0, now - ts) * rate)
         if tokens >= 1.0:
             rate_buckets[ip] = (tokens - 1.0, now)
+            _persist = True
+        else:
+            rate_buckets[ip] = (tokens, now)
+            _persist = False
+        global _rate_last_save
+        if now - _rate_last_save > 60:
+            _rate_last_save = now
+            threading.Thread(target=_save_rate_limits, daemon=True).start()
+        if _persist:
             return True, 0.0
-        rate_buckets[ip] = (tokens, now)
         return False, (1.0 - tokens) / rate
 
 
@@ -2176,10 +2236,12 @@ class Web(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Permissions-Policy", "geolocation=(), microphone=(), camera=(), payment=(), usb=()")
         self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        if self.secure_cookie():
+            self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         self.send_header("Content-Security-Policy",
                          "default-src 'self'; script-src 'self'; style-src 'self'; "
                          "img-src 'self' data: https://images.evetech.net; font-src 'self'; "
-                         "connect-src 'self'; worker-src 'none'; manifest-src 'self'; "
+                         "connect-src 'self'; worker-src 'self'; manifest-src 'self'; "
                          "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
     def send(self, body, ctype, code=200, headers=None):
@@ -2251,9 +2313,16 @@ class Web(BaseHTTPRequestHandler):
         with lock:
             return sessions.get(tok) if tok else None
 
+    def _from_proxy(self):
+        peer = self.client_address[0] if self.client_address else ""
+        return peer in ("127.0.0.1", "::1")
+
     def secure_cookie(self):
-        return (self.headers.get("X-Forwarded-Proto", "").lower() == "https"
-                or PUBLIC_URL.startswith("https://"))
+        if PUBLIC_URL.startswith("https://"):
+            return True
+        if self._from_proxy():
+            return self.headers.get("X-Forwarded-Proto", "").lower() == "https"
+        return False
 
     def cookie_attrs(self, max_age, path="/"):
         attrs = f"HttpOnly; SameSite=Lax; Path={path}; Max-Age={max_age}"
@@ -2266,7 +2335,10 @@ class Web(BaseHTTPRequestHandler):
             return EVE_REDIRECT_URI
         if PUBLIC_URL:
             return PUBLIC_URL + "/auth/callback"
-        host = (self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "").strip()
+        if self._from_proxy():
+            host = (self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "").strip()
+        else:
+            host = (self.headers.get("Host") or "").strip()
         if len(host) > 255 or not re.fullmatch(r"[A-Za-z0-9.-]+(?::[0-9]{1,5})?", host):
             host = "localhost"
         proto = "https" if self.secure_cookie() else "http"
@@ -2344,10 +2416,10 @@ class Web(BaseHTTPRequestHandler):
             with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html"), "rb") as fh:
                 self.send(fh.read(), "text/html", 200, {"Cache-Control": "no-cache"})
             return
-        if path in ("/app.css", "/app.js"):
+        if path in ("/app.css", "/app.js", "/manifest.json", "/sw.js"):
             name = path[1:]
-            self.send_static(os.path.join(os.path.dirname(os.path.abspath(__file__)), name),
-                             "text/css" if name.endswith(".css") else "application/javascript")
+            ctype = "application/json" if name.endswith(".json") else "application/javascript" if name.endswith(".js") else "text/css"
+            self.send_static(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), ctype)
             return
         if path == "/favicon.ico":
             self.send(b"", "image/x-icon", 204)
@@ -2423,6 +2495,10 @@ class Web(BaseHTTPRequestHandler):
             self.send(json.dumps(payload).encode(), "application/json", 200 if ok else 503, {"Cache-Control": "no-store"})
             return
         if path == "/metrics":
+            sess = self.current_session() or {}
+            if not (self._from_proxy() or sess.get("full")):
+                self.send(b"forbidden", "text/plain", 403, {"Cache-Control": "no-store"})
+                return
             self.send(prometheus_metrics().encode(), "text/plain; version=0.0.4", 200, {"Cache-Control": "no-store"})
             return
         if path == "/api/me":
@@ -2476,7 +2552,7 @@ class Web(BaseHTTPRequestHandler):
                 st = auth_states.pop(state, None)
             clear_state = f"zames_oauth=; {self.cookie_attrs(0, '/auth')}"
             saved_state = self.cookie("zames_oauth")
-            if (not st or st[0] < now or not code or not saved_state
+            if (not st or st[0] < now or not code or not saved_state or not state
                     or not secrets.compare_digest(saved_state, state)):
                 audit("auth.login_failed", reason="state", ip=client_ip(self.client_address[0] if self.client_address else "", self.headers))
                 self.redirect("/?login=error", {"Set-Cookie": clear_state})
@@ -2484,6 +2560,10 @@ class Web(BaseHTTPRequestHandler):
             try:
                 tok = sso_token({"grant_type": "authorization_code", "code": code,
                                  "redirect_uri": st[1]})
+                old_sid = self.cookie_token()
+                if old_sid:
+                    with lock:
+                        sessions.pop(old_sid, None)
                 sid = new_session(tok)
                 if not sid:
                     raise ValueError("no character")
@@ -2519,7 +2599,7 @@ class Web(BaseHTTPRequestHandler):
             body_len = int(self.headers.get("Content-Length", "0") or 0)
         except ValueError:
             body_len = 0
-        if body_len > MAX_BODY:
+        if body_len < 0 or body_len > MAX_BODY:
             self.close_connection = True
             self.send(b'{"error":"payload too large"}', "application/json", 413,
                       {"Cache-Control": "no-store", "Connection": "close"})
@@ -2550,6 +2630,10 @@ class Web(BaseHTTPRequestHandler):
                               {"Cache-Control": "no-store"})
                     return
                 length = int(self.headers.get("Content-Length", "0") or 0)
+                if length < 0 or length > MAX_BODY:
+                    self.send(b'{"error":"payload too large"}', "application/json", 413,
+                              {"Cache-Control": "no-store"})
+                    return
                 raw = self.rfile.read(length) if length > 0 else b""
                 password = ""
                 try:
