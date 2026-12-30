@@ -848,6 +848,69 @@ class NewLayerTests(Base):
                                                       {"id": 2, "name": "Bravo"},
                                                       {"id": 5, "name": "5"}])
 
+    def test_market_price_parse_snapshot_and_hour_activity(self):
+        old_market = dict(app.market_cache)
+        self.addCleanup(lambda: app.market_cache.update(old_market))
+        self.assertIsNone(app.parse_market_prices(None))
+        self.assertIsNone(app.parse_market_prices([{"type_id": 1, "average_price": 5}]))
+        rows = [{"type_id": 1, "average_price": 10},
+                {"type_id": 44992, "average_price": 5061596.37, "adjusted_price": 0}]
+        self.assertEqual(app.parse_market_prices(rows), 5061596.37)
+        self.assertEqual(app.parse_market_prices(
+            [{"type_id": 44992, "average_price": 0, "adjusted_price": 12.5}]), 12.5)
+        now = 1_800_000_000.0
+        app.market_cache.update(ts=now, tried=now, prev=None,
+                                data={"plex": 5000000.0, "change": None})
+        snap = app.market_snapshot(now + 10)
+        self.assertEqual(snap["plex"], 5000000.0)
+        self.assertEqual(snap["source"], "ESI")
+        self.assertEqual(snap["items"][0]["price"], 5000000.0)
+        self.assertFalse(snap["stale"])
+        self.assertTrue(app.market_snapshot(now + app.MARKET_TTL * 4)["stale"])
+        self.assertEqual([label for _, label in app.MARKET_ITEMS][0], "PLEX")
+        self.assertIn(44992, [tid for tid, _ in app.MARKET_ITEMS])
+        app.market_cache.update(data={"plex": 5000000.0, "change": 1.0, "items": [
+            {"id": 44992, "name": "PLEX", "price": 5000000.0, "change": 1.0},
+            {"id": 40520, "name": "Large Skill Injector", "price": 700000000.0, "change": -0.5}]})
+        snap2 = app.market_snapshot(now + 10)
+        self.assertEqual(len(snap2["items"]), 2)
+        self.assertEqual(snap2["items"][1]["name"], "Large Skill Injector")
+        app.systems = {1: {"name": "S1", "sec": 0.9, "region": "R"},
+                       2: {"name": "S2", "sec": 0.2, "region": "R"}}
+        app.names.update({10: "Rifter", 11: "Muninn"})
+        app.recent = {1: {1: self._kill(1, now - 7200, {7, 8}, system=1),
+                          2: self._kill(2, now - 60, {7, 8}, system=1, ship=10, isk=1000)},
+                      2: {3: self._kill(3, now - 120, {7, 8}, system=2, ship=10, isk=2000),
+                          4: self._kill(4, now - 300, {7, 8}, system=2, ship=11, isk=3000)}}
+        hr = app.hour_activity(now=now)
+        self.assertEqual(hr["kills"], 3)
+        self.assertEqual(hr["isk"], 6000)
+        self.assertEqual(hr["top_ships"][0]["name"], "Rifter")
+        self.assertEqual(hr["top_ships"][0]["n"], 2)
+        self.assertEqual(hr["top_systems"][0]["system_id"], 2)
+        self.assertEqual(hr["top_systems"][0]["kills"], 2)
+        self.assertEqual(hr["prev_kills"], 1)
+        self.assertEqual(hr["kills_change"], 200)
+        self.assertEqual(hr["biggest"]["isk"], 3000)
+        self.assertEqual(hr["biggest"]["ship"], "Muninn")
+        self.assertEqual(hr["biggest"]["system"], "S2")
+        self.assertTrue(hr["top_allies"])
+        self.assertEqual(hr["top_allies"][0]["n"], 3)
+
+    def test_build_fights_includes_market_hour_and_eve(self):
+        now = time.time()
+        old_market = dict(app.market_cache)
+        self.addCleanup(lambda: app.market_cache.update(old_market))
+        app.market_cache.update(ts=now, tried=now, prev=None,
+                                data={"plex": 5100000.0, "change": 1.5})
+        app.recent = {1: {5: self._kill(5, now - 60, {7, 8})}}
+        app.status["last_ok"] = now
+        data = json.loads(app.build_fights(now)["raw"])
+        self.assertEqual(data["market"]["plex"], 5100000.0)
+        self.assertEqual(data["market"]["plex_change"], 1.5)
+        self.assertEqual(data["hour"]["kills"], 1)
+        self.assertIn("indicator", data["eve"])
+
     def test_stats_endpoint_and_sse_stream(self):
         now = time.time()
         app.RATE_LIMIT_PER_MIN, app.RATE_BURST = 600, 100
@@ -899,6 +962,8 @@ class StaticUiContractTests(unittest.TestCase):
                        'data-news-cat="patch-notes"', 'id="toast"', 'role="tablist"',
                        'id="fCamps"', 'id="statCamps"', 'id="statusPop"', 'aria-controls="statusPop"',
                        'id="fCorp"', 'id="statsChart"', 'id="calmBtn"', 'id="toMap"', 'id="useMe"',
+                       'id="mapFull"', 'title="Карта на весь экран"', 'id="mapFilter"',
+                       'id="brandHome" href="/"', 'id="tickerCats"', 'data-ticker-cat="market"',
                        'data-layer="camps"', 'data-layer="worms"', 'data-layer="dark"',
                        "Исключать альянс DarkSide"):
             self.assertIn(needle, html)
@@ -924,7 +989,13 @@ class StaticUiContractTests(unittest.TestCase):
                        "function startStream", "function exportEvent", "data-export",
                        "function toggleMapRoute", "data-map-route", "function clusterList",
                        "function pickSuggestion", "function shareBars", "dangerLabel",
-                       "victims_hour", "adv.corp", "syncLayerToggles", "syncCalm", "syncToMap"):
+                       "victims_hour", "adv.corp", "syncLayerToggles", "syncCalm", "syncToMap",
+                       "function fcRow", "function jumpPill", "function jumpsText",
+                       "refreshRouteDist", "class=\"card-fc\"", "st.market", "st.hour",
+                       "st.eve", "PLEX", "Ущерб", "function toggleMapFull", "function syncMapFull",
+                       "fullscreenchange", "requestFullscreen", "mountFilterForFullscreen",
+                       "function toggleMapFull", "TICKER_CATS", "tickerCatOf", "syncTickerCats",
+                       "zames-ticker-cats-v1", "Рекорд", "Альянсы", "cat:'news'"):
             self.assertIn(needle, js)
         self.assertIn(".sr-only", css)
         self.assertIn(".br-tabs", css)
@@ -933,7 +1004,10 @@ class StaticUiContractTests(unittest.TestCase):
         for needle in (".feed-tabs", ".preset-list", ".kill-row", ".br-analytics", ".toast",
                        ".card-sides", ".br-side-card", ".br-sides-grid", ".status-pop",
                        ".camp-compose", ".card.camp", ".lg-camp", "--camp:", ".stat-camps",
-                       ".stats-bars", ".map-toggles", ".bar-stack", ".to-map", "html.calm"):
+                       ".stats-bars", ".map-toggles", ".bar-stack", ".to-map", "html.calm",
+                       ".card-fc", ".fc-pill", ".fc-jumps", ".fc-eff", ".fc-route", ".fc-danger",
+                       ".map-stage:fullscreen", ".is-fullscreen", ".map-tools .map-filter",
+                       ".ticker-cats", "a.brand-mark:hover"):
             self.assertIn(needle, css)
         app_py = (root / "app.py").read_text(encoding="utf-8")
         self.assertIn("def parse_eve_news", app_py)
@@ -943,6 +1017,14 @@ class StaticUiContractTests(unittest.TestCase):
         self.assertIn("def camps", app_py)
         self.assertIn("def loss_stats", app_py)
         self.assertIn("def event_corps", app_py)
+        self.assertIn("def parse_market_prices", app_py)
+        self.assertIn("def market_loop", app_py)
+        self.assertIn("def hour_activity", app_py)
+        self.assertIn("ESI_MARKET_PRICES", app_py)
+        self.assertIn("MARKET_ITEMS", app_py)
+        self.assertIn("top_allies", app_py)
+        self.assertIn("kills_change", app_py)
+        self.assertIn('"market": market_snapshot', app_py)
         self.assertIn('path == "/api/stats"', app_py)
         self.assertIn('path == "/api/stream"', app_py)
         self.assertIn("def parse_eve_status", app_py)

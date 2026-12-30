@@ -14,10 +14,10 @@
   <header class="topbar">
     <div class="topbar-main">
     <div class="brand">
-      <span class="brand-mark" title="DarkSide">
+      <a class="brand-mark" id="brandHome" href="/" title="DarkSide — на главную" aria-label="DarkSide — на главную">
         <img id="dsLogo" src="https://images.evetech.net/alliances/99004804/logo?size=64" alt="Логотип альянса DarkSide" width="26" height="26" referrerpolicy="no-referrer">
         <span id="logoFallback" class="brand-fallback" hidden>DS</span>
-      </span>
+      </a>
       <div class="brand-text">
         <h1>Где сейчас замес?</h1>
         <p class="brand-sub">Мониторинг боёв New Eden · <b>by DarkSide</b></p>
@@ -48,7 +48,8 @@
       <div class="map-tools" role="group" aria-label="Управление картой">
         <button type="button" id="zoomIn" title="Приблизить" aria-label="Приблизить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
         <button type="button" id="zoomOut" title="Отдалить" aria-label="Отдалить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
-        <button type="button" id="zoomFit" title="Показать всю карту" aria-label="Показать всю карту"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg></button>
+        <button type="button" id="mapFull" title="Карта на весь экран" aria-label="Карта на весь экран" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+        <button type="button" id="mapFilter" class="map-filter" title="Фильтры карты" aria-label="Фильтры карты" aria-controls="filterPanel" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></button>
       </div>
       <div class="map-toggles" role="group" aria-label="Слои карты">
         <button type="button" data-layer="camps" aria-pressed="true" title="Показывать кемпы">Кемпы</button>
@@ -219,6 +220,17 @@
           <button type="button" data-news-cat="news" aria-pressed="true">Новости</button>
           <button type="button" data-news-cat="patch-notes" aria-pressed="false">Патчноуты</button>
           <button type="button" data-news-cat="community" aria-pressed="false">Сообщество</button>
+        </div>
+      </section>
+      <section class="ticker-pref" aria-labelledby="tickerCatsTitle">
+        <div class="presets-head"><h3 id="tickerCatsTitle">Бегущая строка</h3><span class="presets-note">какие разделы показывать</span></div>
+        <div class="ticker-cats" id="tickerCats" role="group" aria-label="Разделы бегущей строки">
+          <button type="button" data-ticker-cat="summary" aria-pressed="true" title="Сводка по карте, активные фильтры и состояние данных">Сводка</button>
+          <button type="button" data-ticker-cat="events" aria-pressed="true" title="Бои, ганги, кемпы, системы и регионы">События</button>
+          <button type="button" data-ticker-cat="market" aria-pressed="true" title="Цена PLEX и инжектора по ESI">Рынок</button>
+          <button type="button" data-ticker-cat="stats" aria-pressed="true" title="Потери, рекорд и альянсы за час">Ущерб за час</button>
+          <button type="button" data-ticker-cat="status" aria-pressed="true" title="Статус Tranquility">EVE</button>
+          <button type="button" data-ticker-cat="news" aria-pressed="true" title="Новости EVE Online">Новости</button>
         </div>
       </section>
     </div>

@@ -46,6 +46,10 @@ NEWS_FEEDS = {
 NEWS_DEFAULT = "news"
 ALLIANCE_TTL = 6 * 3600
 NEWS_TTL = 30 * 60
+PLEX_TYPE_ID = int(os.getenv("PLEX_TYPE_ID", 44992))
+MARKET_TTL = max(60, int(os.getenv("MARKET_TTL", 300)))
+MARKET_ITEMS = [(PLEX_TYPE_ID, "PLEX"), (40520, "Large Skill Injector")]
+ESI_MARKET_PRICES = f"{ESI}/latest/markets/prices/?datasource=tranquility"
 DOTLAN_ENABLED = os.getenv("DOTLAN_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off")
 MAX_SESSIONS = int(os.getenv("MAX_SESSIONS", 500))
 MAX_AUTH_STATES = 1000
@@ -80,6 +84,7 @@ sessions, auth_states = {}, {}
 types_cache = {}
 news_cache = {cat: {"ts": 0, "tried": 0, "items": []} for cat in NEWS_FEEDS}
 status_cache = {"ts": 0, "tried": 0, "data": None}
+market_cache = {"ts": 0, "tried": 0, "prev": {}, "data": None}
 pilot_names = {}
 blob_salt = secrets.token_hex(8)
 
@@ -1210,6 +1215,111 @@ def event_alliances(kills):
     return [{"id": a, "name": names.get(a, str(a))} for a in sorted(ids)]
 
 
+def parse_market_prices(rows, type_id=PLEX_TYPE_ID):
+    """Средняя цена типа из ответа ESI /markets/prices/; None, если данных нет."""
+    if not isinstance(rows, list):
+        return None
+    for row in rows:
+        if not isinstance(row, dict) or row.get("type_id") != type_id:
+            continue
+        for key in ("average_price", "adjusted_price"):
+            v = row.get(key)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 and math.isfinite(v):
+                return round(float(v), 2)
+    return None
+
+
+def market_snapshot(now=None):
+    now = time.time() if now is None else now
+    c = market_cache
+    d = c.get("data") or {}
+    items = d.get("items")
+    if not items and d.get("plex"):
+        items = [{"id": PLEX_TYPE_ID, "name": "PLEX", "price": d["plex"], "change": d.get("change")}]
+    return {"plex": d.get("plex"), "plex_change": d.get("change"), "items": items or [],
+            "updated": c.get("ts") or None, "stale": bool(c.get("tried") and d and now - c["tried"] > MARKET_TTL * 3),
+            "type_id": PLEX_TYPE_ID, "source": "ESI"}
+
+
+def market_loop():
+    while True:
+        now = time.time()
+        if now - market_cache["tried"] >= MARKET_TTL:
+            market_cache["tried"] = now
+            try:
+                rows = http(ESI_MARKET_PRICES, timeout=20, limit=8_000_000)
+                prev = market_cache.get("prev")
+                if not isinstance(prev, dict):
+                    prev = {}
+                items = []
+                for tid, label in MARKET_ITEMS:
+                    p = parse_market_prices(rows, tid)
+                    if not p:
+                        continue
+                    old = prev.get(tid)
+                    change = round((p - old) / old * 100, 2) if old else None
+                    items.append({"id": tid, "name": label, "price": p, "change": change})
+                if items:
+                    main = next((i for i in items if i["id"] == PLEX_TYPE_ID), items[0])
+                    new_prev = dict(prev)
+                    new_prev.update({i["id"]: i["price"] for i in items})
+                    market_cache.update(prev=new_prev, ts=now,
+                                        data={"plex": main["price"], "change": main["change"], "items": items})
+                    log_json("info", "market.updated", plex=main["price"], items=len(items))
+            except Exception as e:
+                log_json("warn", "market.failed", error=type(e).__name__)
+        time.sleep(60)
+
+
+def hour_activity(now=None):
+    """Сводка потерь за последний час: киллы, ISK, топ кораблей, систем и альянсов."""
+    now = time.time() if now is None else now
+    count = 0
+    isk_total = 0
+    prev_count = 0
+    prev_isk = 0
+    ships_c, sys_c, ally_c = Counter(), Counter(), Counter()
+    ally_isk = Counter()
+    biggest = None
+    with lock:
+        rows = [(sid, k) for sid, w in recent.items() for k in w.values()
+                if now - k.get("ts", 0) <= 7200]
+    for sid, k in rows:
+        age = now - k.get("ts", 0)
+        isk = k.get("isk", 0) or 0
+        if age > 3600:
+            prev_count += 1
+            prev_isk += isk
+            continue
+        count += 1
+        isk_total += isk
+        if k.get("vship"):
+            ships_c[k["vship"]] += 1
+        sys_c[sid] += 1
+        for a in (k.get("alliances") or ()):
+            ally_c[a] += 1
+            ally_isk[a] += isk
+        if isk > 0 and (biggest is None or isk > biggest["isk"]):
+            s = systems.get(sid) or {}
+            ship = k.get("vship")
+            biggest = {"ship": names.get(ship, str(ship)) if ship else "Корабль не определён",
+                       "system_id": sid, "system": s.get("name", str(sid)),
+                       "region": s.get("region", ""), "isk": isk}
+    top_ships = [{"id": t, "name": names.get(t, str(t)), "n": n} for t, n in ships_c.most_common(4)]
+    top_systems = []
+    for sid, n in sys_c.most_common(3):
+        s = systems.get(sid) or {}
+        top_systems.append({"system_id": sid, "name": s.get("name", str(sid)), "kills": n})
+    top_allies = [{"id": a, "name": names.get(a, str(a)), "n": n, "isk": ally_isk.get(a, 0)}
+                  for a, n in ally_c.most_common(3)]
+    kills_change = round((count - prev_count) / prev_count * 100) if prev_count else None
+    isk_change = round((isk_total - prev_isk) / prev_isk * 100) if prev_isk else None
+    return {"kills": count, "isk": isk_total, "top_ships": top_ships,
+            "top_systems": top_systems, "top_allies": top_allies, "biggest": biggest,
+            "prev_kills": prev_count, "kills_change": kills_change, "isk_change": isk_change,
+            "hour": int(now // 3600)}
+
+
 def loss_stats(region="", ally="", now=None):
     """Потери по часам за STATS_HOURS часов и топ-5 систем для региона/альянса."""
     now = time.time() if now is None else now
@@ -1633,6 +1743,7 @@ def heat_by(now=None):
 def build_fights(now=None):
     now = time.time() if now is None else now
     ok = now - status["last_ok"] < 120
+    sc = status_cache.get("data") or {}
     with lock:
         heat_all = heat_by(now)
         hw = max(1, HEAT_KEEP // 60)
@@ -1643,6 +1754,8 @@ def build_fights(now=None):
         data = {"feed_ok": ok, "rule": [MIN_KILLS, MIN_PILOTS], "window": WINDOW // 60,
                 "gang_rule": [GANG_MIN, GANG_MAX], "gang_window": hw,
                 "exclude": sorted(EXCLUDE),
+                "market": market_snapshot(now), "hour": hour_activity(now),
+                "eve": {"indicator": sc.get("indicator"), "description": sc.get("description")},
                 "active": sorted(map(view, active.values()), key=lambda f: -f["kills"]),
                 "ended": [view(f) for f in ended], "gangs": gangs(now), "camps": camps(now),
                 "heat": heat_all.get(str(hw), []), "heat_by": heat_all,
@@ -2271,7 +2384,7 @@ class Web(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     load_state()
-    targets = [load_map, follow, analyze]
+    targets = [load_map, follow, analyze, market_loop]
     if DOTLAN_ENABLED:
         targets.append(enrich_loop)
     for target in targets:
