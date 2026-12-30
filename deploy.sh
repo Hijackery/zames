@@ -152,9 +152,9 @@ if [ "$new" = "$old" ]; then
 fi
 
 commits="$(git rev-list --count "$old..$new" 2>/dev/null || echo '?')"
-shortstat="$(git diff --shortstat "$old" "$new" 2>/dev/null || true)"
+numstat="$(git diff --numstat "$old" "$new" 2>/dev/null | awk '{f++; a+=$1; d+=$2} END {if (f) printf "%d файл(ов) · +%d −%d", f, a, d}' || true)"
 info "новых коммитов: $commits · ${old:0:7} → ${new:0:7}"
-[ -n "$shortstat" ] && info "изменения:${shortstat# }"
+[ -n "$numstat" ] && info "изменения: $numstat"
 
 step "Применяю обновление"
 trap on_error ERR
@@ -176,7 +176,7 @@ check_code() {
         rc=1
     else
         n="$(sed -n 's/^Ran \([0-9][0-9]*\) test[s]* in .*/\1/p' "$log" | tail -n 1)"
-        ok "тесты пройдены${n:+ · $n}"
+        ok "тесты пройдены${n:+ · тестов: $n}"
     fi
     rm -f "$log"
     [ "$rc" -eq 0 ] || return 1

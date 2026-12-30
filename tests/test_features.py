@@ -761,6 +761,130 @@ class EveStatusTests(unittest.TestCase):
         c.close()
 
 
+class NewLayerTests(Base):
+    def _kill(self, kid, ts, attackers, v_ally=5, v_corp=None, att_allies=(1,), isk=1000, system=1, ship=10):
+        k = full_kill(kid, v_ally, ship, {1: [ship]}, isk=isk, system=system, ts=ts, v_corp=v_corp)
+        k["attackers"] = set(attackers)
+        k["vship"] = ship
+        k["attacker_alliances"] = set(att_allies)
+        return k
+
+    def test_loss_stats_buckets_top_and_filters(self):
+        now = 1_800_000_600.0
+        hour = 3600
+        end = int(now // hour + 1) * hour
+        app.systems = {1: {"name": "S1", "sec": 0.9, "region": "R1"},
+                       2: {"name": "S2", "sec": 0.3, "region": "R2"}}
+        app.names.update({1: "Alpha", 2: "Bravo"})
+        kills = [
+            self._kill(1, end - 60, {7, 8}, system=1, att_allies=(1,)),
+            self._kill(2, end - 3700, {7, 8}, system=1, att_allies=(1,)),
+            self._kill(3, end - 3700, {7, 8}, system=2, att_allies=(2,), v_ally=2),
+            self._kill(4, end - 2 * hour - 10, {7, 8}, system=2, att_allies=(2,), v_ally=2),
+        ]
+        app.recent = {1: {1: kills[0], 2: kills[1]}, 2: {3: kills[2], 4: kills[3]}}
+        st = app.loss_stats(now=now)
+        self.assertEqual(st["hours"], 6)
+        self.assertEqual(len(st["counts"]), 6)
+        self.assertEqual(st["counts"][-1], 1)
+        self.assertEqual(st["counts"][-2], 2)
+        self.assertEqual(st["counts"][-3], 1)
+        self.assertEqual(st["total"], 4)
+        self.assertEqual(st["top"][0]["system_id"], 1)
+        self.assertEqual(st["top"][0]["kills"], 2)
+        r1 = app.loss_stats(region="R1", now=now)
+        self.assertEqual(r1["total"], 2)
+        self.assertEqual([t["system_id"] for t in r1["top"]], [1])
+        a2 = app.loss_stats(ally="bravo", now=now)
+        self.assertEqual(a2["total"], 2)
+        self.assertEqual(a2["top"][0]["system_id"], 2)
+        self.assertEqual(app.loss_stats(region="R3", now=now)["total"], 0)
+
+    def test_camp_danger_hot_repeat_corps_and_hour(self):
+        now = 1_800_000_600.0
+        app.names.update({20: "VictimA", 21: "VictimB", 22: "VictimC", 23: "VictimD",
+                          7: "PilotA", 8: "PilotB", 9: "PilotC", 5: "Bravo",
+                          30: "CorpOne", 31: "CorpTwo"})
+        app.pilot_names.update({7: "PilotA", 8: "PilotB", 9: "PilotC",
+                                20: "VictimA", 21: "VictimB", 22: "VictimC", 23: "VictimD"})
+        ks = [
+            self._kill(1, now - 500, {7, 8, 9}, v_corp=30),
+            self._kill(2, now - 400, {7, 8, 9}, v_corp=30),
+            self._kill(3, now - 300, {7, 8, 9}, v_corp=31),
+            self._kill(4, now - 200, {7, 8}, v_corp=31),
+        ]
+        for i, k in enumerate(ks):
+            k["victim"] = 20 + i
+        app.recent = {1: {k["id"]: k for k in ks}}
+        out = app.camps(now=now)
+        self.assertEqual(len(out), 1)
+        c = out[0]
+        self.assertTrue(c["hot"])
+        self.assertGreaterEqual(c["danger"], 60)
+        self.assertEqual(c["victims_hour"], 4)
+        reps = [v for v in c["victims"] if v["repeat"]]
+        self.assertEqual({v["corp_id"] for v in reps}, {30, 31})
+        self.assertTrue(all(v["corp"] in ("CorpOne", "CorpTwo") for v in c["victims"]))
+        self.assertEqual(c["corps"], [{"id": 30, "name": "CorpOne"}, {"id": 31, "name": "CorpTwo"}])
+        self.assertEqual([a["id"] for a in c["alliances_all"]], [1, 5])
+        self.assertEqual(c["alliance_stats"][0]["name"], "Alpha")
+        self.assertEqual(c["alliance_stats"][0]["n"], 4)
+        app.recent = {1: {k["id"]: k for k in ks[:2]}}
+        c2 = app.camps(now=now)[0]
+        self.assertFalse(c2["hot"])
+        self.assertLess(c2["danger"], 60)
+
+    def test_event_corps_and_alliances_helpers(self):
+        kills = [self._kill(1, 1.0, {7, 8}, v_corp=31, att_allies=(1,)),
+                 self._kill(2, 2.0, {7, 8}, v_corp=30, att_allies=(2,))]
+        kills[0]["alliances"] = {1, 5}
+        kills[1]["alliances"] = {2, 5}
+        kills[1]["att_allycorps"] = {2: {40}}
+        app.names.update({30: "CorpOne", 31: "CorpTwo", 40: "CorpAtt"})
+        self.assertEqual(app.event_corps(kills), [{"id": 30, "name": "CorpOne"},
+                                                  {"id": 31, "name": "CorpTwo"},
+                                                  {"id": 40, "name": "CorpAtt"}])
+        self.assertEqual(app.event_alliances(kills), [{"id": 1, "name": "Alpha"},
+                                                      {"id": 2, "name": "Bravo"},
+                                                      {"id": 5, "name": "5"}])
+
+    def test_stats_endpoint_and_sse_stream(self):
+        now = time.time()
+        app.RATE_LIMIT_PER_MIN, app.RATE_BURST = 600, 100
+        app.rate_buckets.clear()
+        app.recent = {1: {5: self._kill(5, now - 60, {7, 8})}}
+        old_cache, old_sse = app.fights_cache, app.SSE_SECONDS
+        app.fights_cache = {"ts": 123.0, "raw": b"{}", "gz": gzip.compress(b"{}")}
+        app.SSE_SECONDS = 2
+        self.addCleanup(lambda: (setattr(app, "fights_cache", old_cache),
+                                 setattr(app, "SSE_SECONDS", old_sse)))
+        srv = app.BoundedThreadingHTTPServer(("127.0.0.1", 0), app.Web)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+        c.request("GET", "/api/stats")
+        r = c.getresponse(); body = json.loads(r.read())
+        self.assertEqual(r.status, 200)
+        self.assertEqual(body["hours"], 6)
+        self.assertEqual(body["total"], 1)
+        c.request("HEAD", "/api/stream")
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 200)
+        self.assertIn("text/event-stream", r.getheader("Content-Type") or "")
+        c.close()
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+        c.request("GET", "/api/stream")
+        r = c.getresponse()
+        self.assertEqual(r.status, 200)
+        self.assertIn("text/event-stream", r.getheader("Content-Type") or "")
+        line = r.fp.readline()
+        while line and not line.startswith(b"data:"):
+            line = r.fp.readline()
+        self.assertTrue(line.startswith(b"data:"), line)
+        self.assertEqual(json.loads(line[5:].strip())["ts"], 123.0)
+        c.close()
+
+
 class StaticUiContractTests(unittest.TestCase):
     def test_ui_has_dark_side_toggle_battle_sides_and_map_popup(self):
         root = Path(__file__).resolve().parent.parent
@@ -774,6 +898,8 @@ class StaticUiContractTests(unittest.TestCase):
                        'id="fWorms"', 'id="fShip"', 'id="presetList"', 'data-feed-mode="history"',
                        'data-news-cat="patch-notes"', 'id="toast"', 'role="tablist"',
                        'id="fCamps"', 'id="statCamps"', 'id="statusPop"', 'aria-controls="statusPop"',
+                       'id="fCorp"', 'id="statsChart"', 'id="calmBtn"', 'id="toMap"', 'id="useMe"',
+                       'data-layer="camps"', 'data-layer="worms"', 'data-layer="dark"',
                        "Исключать альянс DarkSide"):
             self.assertIn(needle, html)
         for needle in ("function battleReport", "function mapPopContent",
@@ -793,7 +919,12 @@ class StaticUiContractTests(unittest.TestCase):
                        "animationDuration", "function gangPath", "trail_meta",
                        "по вратам", "performance.now()/34", "function campCompositionHtml",
                        "function loadStatus", "api/status", "function renderStatus",
-                       "showCamps", "fCamps", "eventKind", "Статус EVE Online"):
+                       "showCamps", "fCamps", "eventKind", "Статус EVE Online",
+                       "function loadStats", "api/stats", "api/stream", "EventSource",
+                       "function startStream", "function exportEvent", "data-export",
+                       "function toggleMapRoute", "data-map-route", "function clusterList",
+                       "function pickSuggestion", "function shareBars", "dangerLabel",
+                       "victims_hour", "adv.corp", "syncLayerToggles", "syncCalm", "syncToMap"):
             self.assertIn(needle, js)
         self.assertIn(".sr-only", css)
         self.assertIn(".br-tabs", css)
@@ -801,7 +932,8 @@ class StaticUiContractTests(unittest.TestCase):
         self.assertIn(".ticker-track", css)
         for needle in (".feed-tabs", ".preset-list", ".kill-row", ".br-analytics", ".toast",
                        ".card-sides", ".br-side-card", ".br-sides-grid", ".status-pop",
-                       ".camp-compose", ".card.camp", ".lg-camp", "--camp:", ".stat-camps"):
+                       ".camp-compose", ".card.camp", ".lg-camp", "--camp:", ".stat-camps",
+                       ".stats-bars", ".map-toggles", ".bar-stack", ".to-map", "html.calm"):
             self.assertIn(needle, css)
         app_py = (root / "app.py").read_text(encoding="utf-8")
         self.assertIn("def parse_eve_news", app_py)
@@ -809,6 +941,10 @@ class StaticUiContractTests(unittest.TestCase):
         self.assertIn("NEWS_FEEDS", app_py)
         self.assertIn("def gang_trail", app_py)
         self.assertIn("def camps", app_py)
+        self.assertIn("def loss_stats", app_py)
+        self.assertIn("def event_corps", app_py)
+        self.assertIn('path == "/api/stats"', app_py)
+        self.assertIn('path == "/api/stream"', app_py)
         self.assertIn("def parse_eve_status", app_py)
         self.assertIn('path == "/api/status"', app_py)
         self.assertIn("CAMP_WINDOW", app_py)

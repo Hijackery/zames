@@ -23,6 +23,9 @@ CAMP_WINDOW = int(os.getenv("CAMP_WINDOW", 10 * 60))
 CAMP_MIN_KILLS = int(os.getenv("CAMP_MIN_KILLS", 2))
 CAMP_MIN_COMMON = int(os.getenv("CAMP_MIN_COMMON", 2))
 CAMP_MAX = int(os.getenv("CAMP_MAX", GANG_MAX))
+CAMP_HOT_KILLS = max(CAMP_MIN_KILLS, int(os.getenv("CAMP_HOT_KILLS", 4)))
+CAMP_HOT_PILOTS = max(CAMP_MIN_COMMON, int(os.getenv("CAMP_HOT_PILOTS", 6)))
+STATS_HOURS = max(1, int(os.getenv("STATS_HOURS", 6)))
 EVE_STATUS_SUMMARY = "https://status.eveonline.com/api/v2/summary.json"
 EVE_STATUS_PAGE = "https://status.eveonline.com/"
 STATUS_TTL = int(os.getenv("EVE_STATUS_TTL", 60))
@@ -49,6 +52,8 @@ MAX_AUTH_STATES = 1000
 RATE_LIMIT_PER_MIN = max(1, int(os.getenv("RATE_LIMIT_PER_MIN", "120")))
 RATE_BURST = max(1, int(os.getenv("RATE_BURST", "60")))
 MAX_CONNECTIONS = max(1, int(os.getenv("MAX_CONNECTIONS", "64")))
+SSE_MAX = max(1, int(os.getenv("SSE_MAX", str(max(1, MAX_CONNECTIONS // 4)))))
+SSE_SECONDS = max(5, int(os.getenv("SSE_SECONDS", 120)))
 STATE_FILE = os.getenv("ZAMES_STATE_FILE", "").strip()
 if not STATE_FILE:
     _state_dir = os.getenv("STATE_DIRECTORY", "").strip() or os.path.join(
@@ -86,6 +91,7 @@ active, ended = {}, []
 systems, names = {}, {}
 status = {"last_ok": 0, "seq": 0, "map": False}
 fights_cache = {"ts": 0, "raw": b"", "gz": b""}
+sse_slots = threading.Semaphore(SSE_MAX)
 alliance_profiles = {}
 co_attack, hostility = Counter(), Counter()
 state_dirty = threading.Event()
@@ -1187,6 +1193,56 @@ def resolve():
             log_json("warn", "esi.pilot_names_failed", error=type(e).__name__)
 
 
+def event_corps(kills):
+    ids = set()
+    for k in kills:
+        if k.get("v_corp"):
+            ids.add(k["v_corp"])
+        for cs in (k.get("att_allycorps") or {}).values():
+            ids.update(cs or ())
+    return [{"id": c, "name": names.get(c, str(c))} for c in sorted(ids)]
+
+
+def event_alliances(kills):
+    ids = set()
+    for k in kills:
+        ids.update(a for a in (k.get("alliances") or ()) if a)
+    return [{"id": a, "name": names.get(a, str(a))} for a in sorted(ids)]
+
+
+def loss_stats(region="", ally="", now=None):
+    """Потери по часам за STATS_HOURS часов и топ-5 систем для региона/альянса."""
+    now = time.time() if now is None else now
+    hour = 3600
+    end = int(now // hour + 1) * hour
+    start = end - STATS_HOURS * hour
+    counts = [0] * STATS_HOURS
+    starts = [start + i * hour for i in range(STATS_HOURS)]
+    top = Counter()
+    q = (ally or "").strip().casefold()
+    region = (region or "").strip()
+    with lock:
+        rows = [(sid, k) for sid, w in recent.items() for k in w.values()
+                if start <= k.get("ts", 0) < end]
+    for sid, k in rows:
+        if region and (systems.get(sid) or {}).get("region", "") != region:
+            continue
+        if q:
+            ids = k.get("alliances") or ()
+            if not any(q in str(names.get(a, "")).casefold() for a in ids):
+                continue
+        idx = min(STATS_HOURS - 1, max(0, int((k.get("ts", 0) - start) // hour)))
+        counts[idx] += 1
+        top[sid] += 1
+    top_systems = []
+    for sid, n in top.most_common(5):
+        s = systems.get(sid) or {}
+        top_systems.append({"system_id": sid, "name": s.get("name", str(sid)),
+                            "region": s.get("region", ""), "sec": s.get("sec"), "kills": n})
+    return {"hours": STATS_HOURS, "starts": starts, "counts": counts, "total": sum(counts),
+            "top": top_systems, "region": region, "ally": ally or ""}
+
+
 def ships(kills):
     lost, used, sides = Counter(), Counter(), {}
     for k in kills:
@@ -1329,6 +1385,7 @@ def view(f):
             "trend": sum(bars[10:]) - sum(bars[5:10]),
             "alliances": [{"id": a, "name": names.get(a, "…")} for a, _ in top],
             "dark": any(99004804 in k.get("alliances", ()) for k in kills),
+            "corps": event_corps(kills),
             "ships": ships(kills), "ended": f.get("ended")}
 
 
@@ -1432,9 +1489,11 @@ def camp_view(sid, kills, now):
               for pid, cnt in sorted(attackers.items(), key=lambda kv: (-kv[1], kv[0]))]
     alliances = [{"id": a, "name": names.get(a, f"Альянс {a}")}
                  for a, _ in allies.most_common(4)]
+    corp_counts = Counter(k.get("v_corp") for k in kills if k.get("v_corp"))
     victims = []
     for k in sorted(kills, key=lambda k: (k.get("ts", 0), k.get("id", 0)), reverse=True)[:10]:
         vid, vship, v_ally = k.get("victim"), k.get("vship"), k.get("v_ally")
+        v_corp = k.get("v_corp")
         victims.append({
             "id": vid,
             "name": pilot_name(vid) if vid else "Неизвестно",
@@ -1442,17 +1501,27 @@ def camp_view(sid, kills, now):
             "ship": names.get(vship, str(vship)) if vship else "?",
             "alliance_id": v_ally,
             "alliance": names.get(v_ally, "Без альянса") if v_ally else "Без альянса",
+            "corp_id": v_corp,
+            "corp": names.get(v_corp, "Без корпорации") if v_corp else "Без корпорации",
+            "repeat": bool(v_corp and corp_counts.get(v_corp, 0) >= 2),
             "isk": k.get("isk", 0),
             "kill_id": k.get("id"),
             "ago": int(max(0, now - k.get("ts", 0)) // 60),
         })
     last = max(k.get("ts", 0) for k in kills)
     first = min(k.get("ts", 0) for k in kills)
+    repeat_corps = sum(1 for n in corp_counts.values() if n >= 2)
+    danger = min(100, len(kills) * 12 + len(attackers) * 4 + repeat_corps * 8)
+    hot = len(kills) >= CAMP_HOT_KILLS or len(attackers) >= CAMP_HOT_PILOTS
     return {"type": "camp", "system_id": sid, "kills": len(kills),
             "pilots": len(attackers), "isk": sum(k.get("isk", 0) for k in kills),
             "ago": int(max(0, now - last) // 60),
             "minutes": int(max(0, last - first) // 60),
-            "alliances": alliances, "ships": ships(kills),
+            "danger": danger, "hot": hot,
+            "alliances": alliances, "alliances_all": event_alliances(kills), "corps": event_corps(kills),
+            "alliance_stats": [{"id": a, "name": names.get(a, f"\u0410\u043b\u044c\u044f\u043d\u0441 {a}"), "n": cnt}
+                               for a, cnt in allies.most_common(6)],
+            "ships": ships(kills),
             "attackers": pilots, "victims": victims,
             "dark": any(99004804 in (k.get("alliances") or ()) for k in kills)}
 
@@ -1472,8 +1541,13 @@ def camps(now=None):
             continue
         ks = max(comps, key=lambda ks: (len(ks), sum(k.get("isk", 0) for k in ks),
                                         max(k.get("ts", 0) for k in ks)))
-        out.append(camp_view(sid, ks, now))
-    return sorted(out, key=lambda c: (c["ago"], -c["kills"]))[:30]
+        cv = camp_view(sid, ks, now)
+        camp_attackers = set().union(*(k.get("attackers") or () for k in ks))
+        cv["victims_hour"] = sum(1 for k in kills
+                                 if now - k.get("ts", 0) <= 3600
+                                 and (set(k.get("attackers") or ()) & camp_attackers))
+        out.append(cv)
+    return sorted(out, key=lambda c: (-c["danger"], c["ago"], -c["kills"]))[:30]
 
 
 def gangs(now=None):
@@ -1527,6 +1601,7 @@ def gangs(now=None):
                     "pilots": len(g["p"]), "isk": sum(k["isk"] for k in kills),
                     "ago": int((now - kills[-1]["ts"]) // 60),
                     "ships": ships(kills),
+                    "corps": event_corps(kills),
                     "dark": any(99004804 in k.get("alliances", ()) for k in kills),
                     "alliances": [{"id": a, "name": names.get(a, "…")} for a, _ in top]})
     return sorted(out, key=lambda g: (g["ago"], -g["kills"]))[:30]
@@ -1935,6 +2010,45 @@ class Web(BaseHTTPRequestHandler):
         proto = "https" if self.secure_cookie() else "http"
         return f"{proto}://{host}/auth/callback"
 
+    def stream_events(self):
+        if self.command == "HEAD":
+            self.send(b"", "text/event-stream", 200, {"Cache-Control": "no-store"})
+            return
+        if not sse_slots.acquire(blocking=False):
+            self.send(b"busy", "text/plain", 503, {"Retry-After": "5", "Cache-Control": "no-store"})
+            return
+        try:
+            self.close_connection = True
+            try:
+                self.connection.settimeout(None)
+            except OSError:
+                pass
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Accel-Buffering", "no")
+            self.security_headers()
+            self.end_headers()
+            started = last_ping = time.time()
+            last_ts = None
+            while time.time() - started < SSE_SECONDS:
+                ts = fights_cache.get("ts", 0)
+                if ts != last_ts:
+                    last_ts = ts
+                    self.wfile.write(f"data: {json.dumps({'ts': ts})}\n\n".encode())
+                    self.wfile.flush()
+                if time.time() - last_ping >= 15:
+                    last_ping = time.time()
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+                time.sleep(1.0)
+            self.wfile.write(b"event: end\ndata: {}\n\n")
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            sse_slots.release()
+
     def do_HEAD(self):
         self.do_GET()
 
@@ -1973,6 +2087,9 @@ class Web(BaseHTTPRequestHandler):
             with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", name), "rb") as fh:
                 self.send(fh.read(), "font/woff2", 200, {"Cache-Control": "public, max-age=31536000, immutable"})
             return
+        if path == "/api/stream":
+            self.stream_events()
+            return
         if path == "/api/fights":
             c = fights_cache
             if not c["raw"] or now - c["ts"] > 20:
@@ -2006,6 +2123,13 @@ class Web(BaseHTTPRequestHandler):
             payload = {"system": sid, "items": system_kills(sid)}
             self.send(json.dumps(payload, ensure_ascii=False).encode(), "application/json", 200,
                       {"Cache-Control": "public, max-age=15"})
+            return
+        if path == "/api/stats":
+            region = qs.get("region", [""])[0][:80]
+            ally = qs.get("ally", [""])[0][:60]
+            payload = loss_stats(region=region, ally=ally)
+            self.send(json.dumps(payload, ensure_ascii=False).encode(), "application/json", 200,
+                      {"Cache-Control": "public, max-age=20"})
             return
         if path == "/api/map":
             raw, packed = map_raw, map_gz

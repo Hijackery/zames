@@ -3,7 +3,8 @@ const MONO='"SFMono-Regular",Consolas,"Liberation Mono",monospace';
 const $=id=>document.getElementById(id);
 const cv=$('map'),g=cv.getContext('2d'),tip=$('tip'),mapPop=$('mapPop');
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
-const reduceMotion=()=>!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);
+let calm=false;try{calm=localStorage.getItem('zames-calm')==='1'}catch(e){}
+const reduceMotion=()=>calm||!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pluralRules=new Intl.PluralRules('ru');
 function plural(n,one,few,many){const c=pluralRules.select(Math.abs(n));return c==='one'?one:c==='few'?few:many}
@@ -17,8 +18,11 @@ let st={loaded:false,error:false,active:[],gangs:[],camps:[],heat:[],heat_by:nul
 let feedMode='active';
 let view={k:1,x:0,y:0},anim=null,raf=0;
 let kind='all',secSet=new Set(),darkExcluded=true;
-const adv={pilots:0,kills:0,isk:0,region:'',ally:'',heat:30,ship:''};
+const adv={pilots:0,kills:0,isk:0,region:'',ally:'',corp:'',heat:30,ship:''};
 let showWorms=false,showCamps=true;
+let routeTo=null,hoverCluster=null,statsData=null,statsKey='',statsBusy=false;
+const CLUSTER_ZOOM=1.15;
+const THEME_NAMES={light:'светлая',dark:'тёмная',deep:'очень тёмная'};
 const HEAT_MIN=[15,30,60,180,360];
 function periodShort(m){m=+m||30;return m<60?`${m} мин`:`${m/60} ч`}
 function heatList(){const key=String(adv.heat||30),raw=st.heat_by?(Array.isArray(st.heat_by[key])?st.heat_by[key]:[]):((adv.heat||30)===30?(st.heat||[]):[]);if(!darkExcluded) return raw;return raw.map(h=>[h[0],Math.max(0,(+h[1]||0)-(+h[3]||0)),h[2],h[3]]).filter(h=>h[1]>0)}
@@ -35,7 +39,7 @@ let urlRestored=false,restoringUrl=false;
 
 const params=new URLSearchParams(location.search);
 const loginFlag=params.get('login');
-const initialParams={o:params.get('o'),r:params.get('r'),s:params.get('s'),k:params.get('k'),sec:params.get('sec'),mp:params.get('mp'),mk:params.get('mk'),mi:params.get('mi'),rg:params.get('rg'),al:params.get('al'),hr:params.get('hr'),nd:params.get('nd'),sh:params.get('sh'),wh:params.get('wh'),cp:params.get('cp'),share:params.get('share')};
+const initialParams={o:params.get('o'),r:params.get('r'),s:params.get('s'),k:params.get('k'),sec:params.get('sec'),mp:params.get('mp'),mk:params.get('mk'),mi:params.get('mi'),rg:params.get('rg'),al:params.get('al'),hr:params.get('hr'),nd:params.get('nd'),sh:params.get('sh'),wh:params.get('wh'),cp:params.get('cp'),cr:params.get('cr'),share:params.get('share')};
 if(params.has('login')) history.replaceState(null,'',location.pathname);
 
 function info(id){
@@ -106,6 +110,16 @@ function ok(id){
   if(adv.region&&(s.region||'')!==adv.region) return false;
   return inRadius(id);
 }
+function eventAlliances(o){
+  const out=[...(o.alliances||[]),...(o.alliances_all||[])];
+  for(const s of ((o.ships||{}).battle_sides||[])) out.push(...(s.alliances||[]));
+  return out;
+}
+function eventCorps(o){
+  const out=[...(o.corps||[])];
+  for(const s of ((o.ships||{}).battle_sides||[])) out.push(...(s.corps||[]));
+  return out;
+}
 function eventOk(o){
   if(eventKind(o)==='c'&&!showCamps) return false;
   if(darkExcluded&&o.dark) return false;
@@ -113,7 +127,11 @@ function eventOk(o){
   if(adv.isk&&(o.isk||0)<adv.isk) return false;
   if(adv.ally){
     const q=adv.ally.trim().toLowerCase();
-    if(q&&!(o.alliances||[]).some(a=>String((a&&a.name)||'').toLowerCase().includes(q))) return false;
+    if(q&&!eventAlliances(o).some(a=>String((a&&a.name)||'').toLowerCase().includes(q))) return false;
+  }
+  if(adv.corp){
+    const q=adv.corp.trim().toLowerCase();
+    if(q&&!eventCorps(o).some(c=>String((c&&c.name)||'').toLowerCase().includes(q))) return false;
   }
   if(adv.ship){
     const q=adv.ship.trim().toLowerCase(),sh=o.ships||{};
@@ -134,6 +152,7 @@ function activeFilterCount(){
   if(adv.isk>0) n++;
   if(adv.region) n++;
   if(adv.ally.trim()) n++;
+  if(adv.corp.trim()) n++;
   if(adv.ship.trim()) n++;
   if(showWorms) n++;
   if(!showCamps) n++;
@@ -153,6 +172,7 @@ function filterSummaryText(){
   if(adv.kills) parts.push(`потери ≥ ${adv.kills}`);
   if(adv.isk) parts.push(`ISK ≥ ${isk(adv.isk)}`);
   if(adv.ally.trim()) parts.push(`альянс «${adv.ally.trim()}»`);
+  if(adv.corp.trim()) parts.push(`корпорация «${adv.corp.trim()}»`);
   if(adv.ship.trim()) parts.push(`корабль «${adv.ship.trim()}»`);
   if((adv.heat||30)!==30) parts.push(`период ${periodShort(adv.heat)}`);
   if(showWorms) parts.push('с червоточинами');
@@ -192,7 +212,7 @@ function zoomAt(f,cx,cy){
 }
 function animateView(to,dur=420){
   if(!to) return;
-  if(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches){view=to;anim=null;requestDraw();return}
+  if(reduceMotion()){view=to;anim=null;requestDraw();return}
   anim={t0:performance.now(),dur,from:{...view},to};
   requestDraw();
 }
@@ -202,8 +222,7 @@ function flyTo(id){
   if(window.matchMedia&&matchMedia('(max-width:760px)').matches){
     const box=$('mapbox');
     if(box&&box.scrollIntoView){
-      const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
-      box.scrollIntoView({block:'start',behavior:reduce?'auto':'smooth'});
+      box.scrollIntoView({block:'start',behavior:reduceMotion()?'auto':'smooth'});
     }
   }
   const w=cv.clientWidth||1,h=cv.clientHeight||1,k=clamp(Math.max(view.k,6),6,12);
@@ -229,7 +248,7 @@ function syncTouchAction(){
     cv.style.touchAction=view.k<=fitK*1.05?'pan-y':'none';
   }else cv.style.touchAction='';
 }
-function drawRouteArrows(pts){
+function drawRouteArrows(pts,color){
   if(!pts||pts.length<2) return;
   const segs=[];let total=0;
   for(let i=1;i<pts.length;i++){
@@ -246,7 +265,7 @@ function drawRouteArrows(pts){
     for(let d=phase;d<total;d+=spacing) ds.push(d);
     if(!ds.length) ds.push(total/2);
   }
-  g.save();g.fillStyle=C.gang;g.strokeStyle=C.tipBg;g.lineWidth=1;
+  g.save();g.fillStyle=color||C.gang;g.strokeStyle=C.tipBg;g.lineWidth=1;
   for(const d of ds){
     let seg=segs[0];
     for(const s of segs){if(d>=s.start&&d<=s.start+s.len){seg=s;break}}
@@ -258,6 +277,30 @@ function drawRouteArrows(pts){
     g.closePath();g.stroke();g.fill();
   }
   g.restore();
+}
+function clusterList(){
+  const k=view.k;if(k>=CLUSTER_ZOOM||!sys.size) return null;
+  const items=[];
+  if(kind!=='gang') for(const f of st.active||[]){if(eventOk(f)) items.push(+f.system_id)}
+  if(kind!=='fight') for(const q of st.gangs||[]){if(eventOk(q)) items.push(+q.system_id)}
+  if(kind==='all') for(const c of st.camps||[]){if(eventOk(c)) items.push(+c.system_id)}
+  const cell=64,groups=new Map(),w=cv.clientWidth,h=cv.clientHeight;
+  for(const id of items){
+    const s=sys.get(id);if(!s) continue;
+    const x=s.x*k+view.x,y=s.y*k+view.y;
+    if(x<-20||x>w+20||y<-20||y>h+20) continue;
+    const key=Math.floor(x/cell)+':'+Math.floor(y/cell);
+    let grp=groups.get(key);
+    if(!grp){grp={n:0,ids:new Set(),wx:0,wy:0};groups.set(key,grp)}
+    grp.n++;grp.ids.add(id);grp.wx+=s.x;grp.wy+=s.y;
+  }
+  const out=[];
+  for(const grp of groups.values()){
+    if(grp.n<2) continue;
+    const wx=grp.wx/grp.n,wy=grp.wy/grp.n;
+    out.push({n:grp.n,ids:[...grp.ids],wx,wy,x:wx*k+view.x,y:wy*k+view.y});
+  }
+  return out.length?out:null;
 }
 function draw(){
   const w=cv.clientWidth,h=cv.clientHeight;if(!w||!h) return;
@@ -296,7 +339,8 @@ function draw(){
     }
     g.globalAlpha=1;
   }
-  if(kind!=='fight'){
+  const cl=clusterList();
+  if(kind!=='fight'&&!cl){
     g.lineJoin='round';g.lineCap='round';
     for(const q of st.gangs){
       if(!eventOk(q)) continue;
@@ -320,31 +364,53 @@ function draw(){
     }
     g.globalAlpha=1;
   }
-  if(kind==='all'){
+  if(kind==='all'&&!cl){
     for(const c of st.camps||[]){
       if(!eventOk(c)) continue;
       const s=sys.get(+c.system_id);if(!s) continue;
       const x=s.x*k+x0,y=s.y*k+y0;
       if(x<-50||x>w+50||y<-50||y>h+50) continue;
-      const ph=pulsePhase(c.system_id+3000);
-      const rr=8+ph*1.3;
+      const hot=!!c.hot,ph=pulsePhase(c.system_id+3000);
+      const rr=(hot?10:8)+ph*1.3;
       g.save();g.translate(x,y);g.rotate(Math.PI/4);
-      g.fillStyle=C.tipBg;g.strokeStyle=C.camp;g.lineWidth=2;g.globalAlpha=.96;
+      g.fillStyle=C.tipBg;g.strokeStyle=hot?C.hot:C.camp;g.lineWidth=2;g.globalAlpha=.96;
       g.fillRect(-rr,-rr,rr*2,rr*2);g.strokeRect(-rr,-rr,rr*2,rr*2);
       g.globalAlpha=.35;g.lineWidth=1;g.strokeRect(-rr-4,-rr-4,(rr+4)*2,(rr+4)*2);
       g.restore();g.globalAlpha=1;
-      const label=`КЕМП · ${c.pilots}`;
+      const label=(hot?'ГОРЯЧИЙ КЕМП · ':'КЕМП · ')+c.pilots;
       g.font='600 11px '+MONO;
       const tw=g.measureText(label).width,lx=x+rr+8,ly=y-4;
       const box=[lx-4,ly-12,lx+tw+4,ly+4];
       if(!labelBoxes.some(p=>box[0]<p[2]&&box[2]>p[0]&&box[1]<p[3]&&box[3]>p[1])){
         labelBoxes.push(box);
         g.globalAlpha=.84;g.fillStyle=C.tipBg;g.fillRect(lx-4,ly-12,tw+8,16);
-        g.globalAlpha=1;g.fillStyle=C.camp;g.fillText(label,lx,ly);
+        g.globalAlpha=1;g.fillStyle=hot?C.hot:C.camp;g.fillText(label,lx,ly);
       }else{g.globalAlpha=1}
     }
   }
-  if(kind!=='gang'){
+  if(cl&&cl.length){
+    for(const cc of cl){
+      const rr=10+Math.sqrt(cc.n)*4.2,col=(kind==='all'&&!st.active.some(f=>eventOk(f)&&cc.ids.includes(+f.system_id)))?C.camp:C.accent;
+      g.beginPath();g.arc(cc.x,cc.y,rr,0,Math.PI*2);
+      g.fillStyle=rgba(col,.17);g.globalAlpha=.95;g.fill();
+      g.strokeStyle=col;g.lineWidth=1.6;g.stroke();g.globalAlpha=1;
+      g.fillStyle=C.fg;g.font='700 11px '+MONO;g.textAlign='center';g.textBaseline='middle';
+      g.fillText(String(cc.n),cc.x,cc.y+0.5);
+      g.textAlign='left';g.textBaseline='alphabetic';
+      cc.r=rr;cc.col=col;
+    }
+  }
+  if(cl&&cl.length&&kind!=='fight'){
+    for(const q of st.gangs||[]){
+      if(!eventOk(q)) continue;
+      const pts=[];
+      for(const id of gangPath(q.trail)){const s=sys.get(+id);if(s)pts.push([s.x*k+x0,s.y*k+y0])}
+      if(pts.length<2) continue;
+      g.strokeStyle=C.gang;g.lineWidth=1.5;g.globalAlpha=.75;
+      g.beginPath();pts.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.stroke();g.globalAlpha=1;
+    }
+  }
+  if(kind!=='gang'&&!cl){
     for(const f of st.active){
       if(!eventOk(f)) continue;
       const s=sys.get(f.system_id);if(!s) continue;
@@ -412,6 +478,21 @@ function draw(){
       g.fillText(s.name,x+6,y+3);
     }
     g.globalAlpha=1;
+  }
+  if(routeTo&&sys.has(+routeTo)){
+    const rt=battleRoute(routeTo);
+    if(rt&&rt.jumps>0){
+      const pts=rt.path.map(id=>{const s=sys.get(+id);return s?[s.x*k+x0,s.y*k+y0]:null}).filter(Boolean);
+      if(pts.length>1){
+        g.save();g.strokeStyle=C.accent;g.lineWidth=2.2;g.globalAlpha=.95;g.setLineDash([8,6]);
+        g.beginPath();pts.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.stroke();
+        g.restore();
+        drawRouteArrows(pts,C.accent);
+        const [ex,ey]=pts[pts.length-1];
+        g.strokeStyle=C.accent;g.fillStyle=C.tipBg;g.lineWidth=2;g.globalAlpha=1;
+        g.beginPath();g.arc(ex,ey,6,0,Math.PI*2);g.fill();g.stroke();
+      }
+    }
   }
   if(origin&&sys.has(origin)){
     const s=sys.get(origin),x=s.x*k+x0,y=s.y*k+y0;
@@ -635,6 +716,13 @@ function battleRoute(to){
 function dotlanRouteUrl(from,to){
   return `https://evemaps.dotlan.net/route/${encodeURIComponent(info(from).name||String(from))}:${encodeURIComponent(info(to).name||String(to))}`;
 }
+function toggleMapRoute(id){
+  id=+id||0;if(!id) return;
+  routeTo=routeTo===id?null:id;
+  panel();requestDraw();
+  if(mapPopId!=null) renderMapPop();
+  showToast(routeTo?`Маршрут до ${info(id).name} на карте`:'Маршрут на карте скрыт');
+}
 function routeFromText(from){return (origin&&+origin===+from)?`от точки отсчёта ${esc(info(from).name)}`:`от вашей системы ${esc(info(from).name)}`}
 let toastTimer=null;
 function showToast(text){
@@ -660,6 +748,74 @@ async function shareSystem(id){
     catch(e){if(e&&e.name==='AbortError') return}
   }
   showToast(await copyText(url)?'Ссылка на бой скопирована':'Не удалось скопировать ссылку');
+}
+function findEventById(id,kind){
+  id=+id||0;
+  const list=kind==='c'?(st.camps||[]):kind==='g'?(st.gangs||[]):[...(st.active||[]),...(st.ended||[])];
+  return list.find(o=>+o.system_id===id)||null;
+}
+function exportData(o,kind){
+  const s=info(o.system_id);
+  const base={exported_at:new Date().toISOString(),type:kind==='c'?'camp':kind==='g'?'gang':'fight',
+    system:{id:+o.system_id||0,name:s.name,region:s.region||'',sec:s.sec??null},
+    pilots:+o.pilots||0,kills:+o.kills||0,isk:+o.isk||0,
+    alliances:eventAlliances(o),corps:eventCorps(o),ships:o.ships||{}};
+  if(kind==='c'){
+    Object.assign(base,{minutes:+o.minutes||0,ago:+o.ago||0,danger:+o.danger||0,hot:!!o.hot,
+      victims_hour:o.victims_hour??null,attackers:o.attackers||[],victims:o.victims||[]});
+  }else if(kind==='g'){
+    Object.assign(base,{minutes:0,ago:+o.ago||0,trail:o.trail||[],trail_meta:o.trail_meta||[]});
+  }else{
+    Object.assign(base,{minutes:+o.minutes||0,ended:o.ended||null,bars:o.bars||[]});
+  }
+  return base;
+}
+function reportText(o,kind){
+  const s=info(o.system_id),lines=[];
+  const title=kind==='c'?'Кемп':kind==='g'?'Ганг':'Крупный бой';
+  lines.push(`${title} · ${s.name} (${s.region||'New Eden'}) · ${secText(s.sec)}`);
+  lines.push(`Пилоты: ${+o.pilots||0} · ${kind==='f'?'потери':'киллы'}: ${+o.kills||0} · ${isk(o.isk)} ISK`);
+  if(kind==='c'){
+    if(o.danger!=null) lines.push(`Опасность: ${dangerLabel(o.danger)} (${+o.danger||0})${o.hot?' · горячий кемп':''}`);
+    if(o.victims_hour!=null) lines.push(`Жертв за час: ${+o.victims_hour||0}`);
+    if(o.minutes>0) lines.push(`Удержание: ${durText(o.minutes)}`);
+    const ships=topShipText((o.ships||{}).used,5);if(ships) lines.push(`Флот: ${ships}`);
+    const al=rawAllies(o.alliances);if(al) lines.push(`Альянсы: ${al}`);
+    lines.push('Жертвы:');
+    for(const v of (o.victims||[]).slice(0,10)) lines.push(`  - ${v.ship||'?'} · ${v.name||'Пилот'}${v.alliance&&v.alliance!=='Без альянса'?' ('+v.alliance+')':''}${v.repeat?' [повтор]':''} · ${isk(v.isk)} ISK`);
+  }else if(kind==='g'){
+    const route=rawRoute(o.trail);if(route) lines.push(`Маршрут: ${route}`);
+    const ships=topShipText((o.ships||{}).used,5);if(ships) lines.push(`Флот: ${ships}`);
+    const al=rawAllies(o.alliances);if(al) lines.push(`Альянсы: ${al}`);
+  }else{
+    const ships=topShipText((o.ships||{}).lost,5);if(ships) lines.push(`Потери: ${ships}`);
+    const al=rawAllies(o.alliances);if(al) lines.push(`Альянсы: ${al}`);
+    for(const side of ((o.ships||{}).battle_sides||[]).slice(0,4)){
+      lines.push(`  Сторона: ${side.name||'Без альянса'} · потери ${+side.kills_lost||0} · ${isk(side.isk_lost||0)} ISK`);
+    }
+  }
+  lines.push(`zKillboard: ${zkUrl(o.system_id)}`);
+  return lines.join('\n');
+}
+function rawRoute(trail){
+  const ids=(trail||[]).map(x=>+x).filter(x=>Number.isFinite(x)&&x>0);
+  if(ids.length<2) return '';
+  return ids.map(id=>info(id).name||String(id)).join(' → ');
+}
+function downloadJson(name,obj){
+  try{
+    const blob=new Blob([JSON.stringify(obj,null,2)],{type:'application/json'});
+    const url=URL.createObjectURL(blob),a=document.createElement('a');
+    a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    return true;
+  }catch(e){return false}
+}
+async function exportEvent(id,kind,mode){
+  const o=findEventById(id,kind);if(!o) return;
+  const s=info(o.system_id),safe=String(s.name||id).replace(/[^\w.-]+/g,'_');
+  if(mode==='json') showToast(downloadJson(`zames-${kind}-${safe}.json`,exportData(o,kind))?'JSON скачан':'Не удалось скачать JSON');
+  else showToast(await copyText(reportText(o,kind))?'Отчёт скопирован в буфер':'Не удалось скопировать отчёт');
 }
 const killCache=new Map(),killBusy=new Map();
 function killsHtml(items){
@@ -787,6 +943,17 @@ function renderMapTable(){
   box.innerHTML=`<table><caption>Активные бои, ганги и кемпы на карте</caption><thead><tr><th>Тип</th><th>Система</th><th>Регион</th><th>Пилоты</th><th>Потери</th><th>ISK</th><th>Статус</th></tr></thead><tbody>${rows.join('')||'<tr><td colspan="7">Событий нет</td></tr>'}</tbody></table>`;
 }
 
+function dangerLabel(d){return d>=60?'высокая':d>=35?'средняя':'низкая'}
+function dangerClass(d){return d>=60?'d3':d>=35?'d2':'d1'}
+function shareBars(list,label,limit){
+  const arr=(list||[]).slice(0,limit||6).map((t,i)=>({name:String((t&&t.name)||'?'),n:+((t&&t.n)||(t&&t.kills)||0),i})).filter(t=>t.n>0).sort((a,b)=>b.n-a.n);
+  const total=arr.reduce((a,t)=>a+t.n,0);
+  if(!arr.length||!total) return '';
+  const max=Math.max(...arr.map(t=>t.n));
+  const segs=arr.map(t=>{const p=Math.max(3,Math.round(t.n/max*100)),pct=Math.round(t.n/total*100);return `<span class="bar-seg" data-i="${t.i%6}" data-w="${p}" title="${esc(t.name)} · ${t.n} (${pct}%)"></span>`}).join('');
+  const names=arr.map(t=>`<span class="bar-name"><i class="bar-dot" data-i="${t.i%6}"></i>${esc(t.name)} <b>${t.n}</b></span>`).join('');
+  return `<div class="bar-block"><div class="ship-title">${esc(label)}</div><div class="bar-stack" role="img" aria-label="${esc(label)}: ${esc(arr.map(t=>`${t.name} ${t.n}`).join(', '))}">${segs}</div><div class="bar-names">${names}</div></div>`;
+}
 function campCompositionHtml(o){
   const sh=o.ships||{},used=sh.used||[],attackers=o.attackers||[],victims=o.victims||[],alliances=o.alliances||[];
   const pilotLinks=attackers.slice(0,30).map(p=>`<a class="camp-pill" href="https://zkillboard.com/character/${+p.id}/" target="_blank" rel="noopener noreferrer" title="Пилот на zKillboard">${esc(p.name||('Пилот '+p.id))}<b>×${+p.kills||0}</b></a>`).join('');
@@ -794,19 +961,24 @@ function campCompositionHtml(o){
   const victimRows=victims.map(v=>{
     const href=v.kill_id?`https://zkillboard.com/kill/${+v.kill_id}/`:(v.id?`https://zkillboard.com/character/${+v.id}/`:zkUrl(o.system_id));
     const title=v.kill_id?'Открыть килл на zKillboard':'Открыть на zKillboard';
-    return `<a class="camp-victim" href="${href}" target="_blank" rel="noopener noreferrer" title="${title}"><span>${esc(v.ship||'?')}</span><span>${esc(v.name||'Пилот')}</span>${v.alliance&&v.alliance!=='Без альянса'?`<small>${esc(v.alliance)}</small>`:''}<b>${isk(v.isk)} ISK</b></a>`;
+    const who=[v.alliance&&v.alliance!=='Без альянса'?v.alliance:'',v.corp&&v.corp!=='Без корпорации'?v.corp:''].filter(Boolean).join(' · ');
+    return `<a class="camp-victim${v.repeat?' is-repeat':''}" href="${href}" target="_blank" rel="noopener noreferrer" title="${title}${v.repeat?' · повторная жертва корпорации':''}"><span>${esc(v.ship||'?')}${v.repeat?'<i class="rep-mark">повтор</i>':''}</span><span>${esc(v.name||'Пилот')}</span>${who?`<small>${esc(who)}</small>`:''}<b>${isk(v.isk)} ISK</b></a>`;
   }).join('');
+  const shipBars=shareBars(used,'Доли кораблей');
+  const allyBars=shareBars(o.alliance_stats||[],'Доли альянсов атакующих');
+  const repCount=victims.filter(v=>v.repeat).length;
   return `<div class="camp-compose">
     <div class="camp-col">
       <div class="ship-title">Корабли атакующих${used.length?' · '+used.reduce((a,t)=>a+(+t.n||0),0):''}</div>
       <div class="ship-grid">${shipHtml(used)}</div>
+      ${shipBars}${allyBars}
       <div class="ship-title camp-title">Пилоты · ${attackers.length}</div>
       <div class="camp-list">${pilotLinks||'<span class="ship-empty">пилоты не указаны</span>'}</div>
       <div class="ship-title camp-title">Альянсы</div>
       <div class="camp-list">${allyLinks||'<span class="ship-empty">альянсы не указаны</span>'}</div>
     </div>
     <div class="camp-col">
-      <div class="ship-title">Жертвы · ${victims.length}</div>
+      <div class="ship-title">Жертвы · ${victims.length}${repCount?` · <span class="rep-count">повторных: ${repCount}</span>`:''}</div>
       <div class="camp-victims">${victimRows||'<span class="ship-empty">жертв нет</span>'}</div>
     </div>
   </div>`;
@@ -836,7 +1008,8 @@ function detailHtml(o,cardKind){
   if(alliances.length) rows.push(row('Альянсы',allianceLinks(alliances)));
   if(o.ended) rows.push(row('Завершён',esc(relAgo(Date.now()/1000-(+o.ended||0)))));
   const report=isCamp?campCompositionHtml(o):battleReport(o);
-  return `<div class="card-stats">${amount.map(([l,v])=>`<div><span>${l}</span><b>${esc(v)}</b></div>`).join('')}</div>${report}${rows.length?`<div class="card-detail">${rows.join('')}</div>`:''}<div class="card-links"><a class="zk-link" href="${url}" target="_blank" rel="noopener noreferrer">Открыть на zKillboard ↗</a><button type="button" class="ghost-btn card-share" data-share-system="${+o.system_id||0}">Поделиться</button><span class="card-hint">клик по названию — zKillboard</span></div>`;
+  const sid=+o.system_id||0,src=routeSource(),rtBtn=src&&src!==sid?`<button type="button" class="ghost-btn card-route" data-map-route="${sid}" aria-pressed="${routeTo===sid}">${routeTo===sid?'Скрыть маршрут':'Маршрут на карте'}</button>`:'';
+  return `<div class="card-stats">${amount.map(([l,v])=>`<div><span>${l}</span><b>${esc(v)}</b></div>`).join('')}</div>${report}${rows.length?`<div class="card-detail">${rows.join('')}</div>`:''}<div class="card-links"><a class="zk-link" href="${url}" target="_blank" rel="noopener noreferrer">Открыть на zKillboard ↗</a><button type="button" class="ghost-btn card-share" data-share-system="${sid}">Поделиться</button>${rtBtn}<button type="button" class="ghost-btn card-export" data-export="json" data-export-kind="${cardKind}" data-export-id="${sid}" title="Скачать событие в JSON">JSON</button><button type="button" class="ghost-btn card-export" data-export="text" data-export-kind="${cardKind}" data-export-id="${sid}" title="Скопировать краткий отчёт">Копировать отчёт</button><span class="card-hint">клик по названию — zKillboard</span></div>`;
 }
 function cardMore(o,cardKind){
   return `<div class="card-more"><div class="card-more-in">${detailHtml(o,cardKind)}</div></div>`;
@@ -853,11 +1026,13 @@ function eventSummary(o,isGang){
     const top=topShipText((o.ships||{}).used,3);
     const victims=(o.victims||[]).slice(0,3).map(v=>v.name).filter(Boolean);
     const facts=[span,ago];
+    if(o.danger!=null) facts.push(`опасность: <b class="danger ${dangerClass(o.danger)}" title="Оценка 0–100: киллы, уникальные пилоты и повторные жертвы">${dangerLabel(o.danger)} · ${+o.danger||0}</b>`);
+    if(o.victims_hour!=null) facts.push(`<span class="camp-hour" title="Жертвы этого кемпа в системе за последний час">жертв за час: <b>${+o.victims_hour||0}</b></span>`);
     if(top) facts.push(`флот: ${esc(top)}`);
     if(victims.length) facts.push(`жертвы: ${esc(victims.join(', '))}${(o.victims||[]).length>3?'…':''}`);
     return {
       meta:`<span><b>${+o.pilots||0}</b> ${plural(+o.pilots||0,'пилот','пилота','пилотов')}</span><span><b>${+o.kills||0}</b> ${plural(+o.kills||0,'килл','килла','киллов')}</span><span><b>${isk(o.isk)}</b> ISK</span><span class="trend">${esc(ago)}</span>`,
-      sub:`<span class="card-allies">${allies(o.alliances)||'&nbsp;'}</span><span class="trail-count">кемп</span>`,
+      sub:`<span class="card-allies">${allies(o.alliances)||'&nbsp;'}</span><span class="trail-count">${o.hot?'горячий кемп':'кемп'}</span>`,
       facts:facts.map(x=>`<span>${x}</span>`).join('')
     };
   }
@@ -915,7 +1090,7 @@ function cardCamp(c){
   const key='c'+sid,sel=selected===sid,open=expandedKey===key;
   const sm=eventSummary(c,false);
   return `<div class="card camp${sel?' is-selected':''}${open?' is-open':''}" role="button" tabindex="0" aria-expanded="${open}" aria-pressed="${sel}" data-id="${sid}" data-key="${key}">
-    <span class="card-head"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><a class="card-name card-zk" href="${zkUrl(sid)}" target="_blank" rel="noopener noreferrer" title="Открыть ${esc(s.name)} на zKillboard">${esc(s.name)}</a><span class="camp-tag">кемп</span><span class="card-region">${esc(s.region||'')}</span><span class="card-caret" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span></span>
+    <span class="card-head"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><a class="card-name card-zk" href="${zkUrl(sid)}" target="_blank" rel="noopener noreferrer" title="Открыть ${esc(s.name)} на zKillboard">${esc(s.name)}</a><span class="camp-tag${c.hot?' hot':''}">${c.hot?'горячий кемп':'кемп'}</span><span class="card-region">${esc(s.region||'')}</span><span class="card-caret" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span></span>
     <span class="card-meta">${sm.meta}</span>
     <span class="card-sub">${sm.sub}</span>
     <span class="card-facts">${sm.facts}</span>
@@ -1134,6 +1309,7 @@ function panel(){
     if(el) el.focus({preventScroll:true});
   }
   list.scrollTop=scrollTop;
+  syncLayerToggles();syncToMap();loadStats(false);
   if(mapPopId!=null) renderMapPop();
 }
 function updateLegend(){
@@ -1161,7 +1337,7 @@ function renderAuth(){
       box.innerHTML='<a class="auth-btn" href="/auth/login">Войти через EVE</a>';
     }
   }
-  updateLegend();
+  updateLegend();syncUseMe();
 }
 
 function setStat(id,value){
@@ -1170,7 +1346,47 @@ function setStat(id,value){
 }
 function applySparks(root){
   if(!root) return;
-  root.querySelectorAll('.spark i[data-spark]').forEach(el=>{el.style.height=el.dataset.spark+'%';el.removeAttribute('data-spark')});
+  root.querySelectorAll('[data-spark]').forEach(el=>{el.style.height=el.dataset.spark+'%'});
+  root.querySelectorAll('[data-w]').forEach(el=>{el.style.width=el.dataset.w+'%'});
+}
+function statsQuery(){
+  const q=new URLSearchParams();
+  if(adv.region) q.set('region',adv.region);
+  if(adv.ally.trim()) q.set('ally',adv.ally.trim());
+  return q.toString();
+}
+async function loadStats(force){
+  if(statsBusy) return;
+  const key=statsQuery();
+  if(!force&&statsData&&statsKey===key&&Date.now()-(statsData._at||0)<30000){renderStats();return}
+  statsBusy=true;
+  try{
+    const r=await fetch('api/stats'+(key?'?'+key:''),{cache:'no-store'});
+    if(!r.ok) throw new Error('stats '+r.status);
+    const d=await r.json();
+    if(statsQuery()===key) statsData={...d,_at:Date.now()};
+    statsKey=key;
+  }catch(e){if(!statsData) statsData={hours:6,starts:[],counts:[],total:0,top:[],_at:Date.now()}}
+  statsBusy=false;renderStats();
+}
+function renderStats(){
+  const box=$('statsChart');if(!box) return;
+  const d=statsData;if(!d) return;
+  box.hidden=false;
+  const scope=[adv.region?'регион '+adv.region:'',adv.ally.trim()?'альянс «'+adv.ally.trim()+'»':''].filter(Boolean).join(' · ')||'вся карта';
+  const hours=+d.hours||6,total=+d.total||0;
+  $('statsChartTitle').textContent=`Потери за ${hours} ч · ${scope}`;
+  $('statsChartTotal').textContent=`${total} ${plural(total,'потеря','потери','потерь')}`;
+  const counts=Array.isArray(d.counts)?d.counts:[],starts=Array.isArray(d.starts)?d.starts:[],mx=Math.max(1,...counts);
+  const barsEl=$('statsBars');
+  barsEl.innerHTML=counts.map((n,i)=>{
+    const label=starts[i]?new Date(starts[i]*1000).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'';
+    return `<i data-spark="${Math.max(4,Math.round(n/mx*100))}" title="${esc(label)}${label?': ':''}${+n||0}"></i>`;
+  }).join('');
+  barsEl.setAttribute('aria-label',`Потери по часам: ${counts.join(', ')}`);
+  applySparks(box);
+  const top=Array.isArray(d.top)?d.top:[];
+  $('statsTop').innerHTML=top.length?top.map((t,i)=>`<li><span class="stats-top-n">${i+1}</span><a href="${zkUrl(t.system_id)}" target="_blank" rel="noopener noreferrer" title="Открыть ${esc(t.name)} на zKillboard">${esc(t.name)}</a><span class="stats-top-reg">${esc(t.region||'')}</span><b>${+t.kills||0}</b></li>`).join(''):'<li class="stats-top-empty">За выбранный период потерь нет.</li>';
 }
 function renderRegionOptions(){
   const sel=$('fRegion');if(!sel) return;
@@ -1215,6 +1431,8 @@ function syncAdvInputs(){
   if(fi){fi.value=String(Math.max(0,ISK_OPTS.indexOf(adv.isk||0)));rangeFill(fi)}
   if(fpe){fpe.value=String(Math.max(0,HEAT_MIN.indexOf(adv.heat||30)));rangeFill(fpe)}
   if($('fAlly')) $('fAlly').value=adv.ally;
+  if($('fCorp')) $('fCorp').value=adv.corp;
+  syncLayerToggles();
   const fw=$('fWorms');if(fw) fw.checked=showWorms;
   const fc=$('fCamps');if(fc) fc.checked=showCamps;
   syncAdvLabels();renderRegionOptions();renderShipOptions();
@@ -1261,6 +1479,7 @@ function hideSuggest(blur){
   suggestEl.hidden=true;sugList=[];sugIdx=0;syncSuggestAria();
   if(blur&&document.activeElement===search) search.blur();
 }
+const SUG_TYPES={f:'Бой',g:'Ганг',c:'Кемп'};
 function renderSuggest(){
   if(!sys.size){hideSuggest();return}
   const q=search.value.trim().toLowerCase();
@@ -1268,13 +1487,41 @@ function renderSuggest(){
   const res=[];
   for(const s of sys.values()){
     const n=s.name.toLowerCase(),idx=n.indexOf(q);
-    if(idx>=0) res.push([n===q?0:idx===0?1:2,s]);
+    if(idx>=0) res.push([n===q?0:idx===0?1:2,{t:'sys',id:s.id,s}]);
   }
-  res.sort((a,b)=>a[0]-b[0]||a[1].name.localeCompare(b[1].name));
+  const evSeen=new Set();
+  const addEv=(o,type)=>{
+    const sid=+o.system_id,key=type+sid;if(evSeen.has(key)) return;
+    const s=info(sid),sn=(s.name||'').toLowerCase(),rn=(s.region||'').toLowerCase();
+    if(sn.includes(q)||rn.includes(q)){evSeen.add(key);res.push([sn===q?0.5:3,{t:'ev',id:sid,type,s}])}
+  };
+  if(kind!=='gang') for(const f of st.active||[]) if(eventOk(f)) addEv(f,'f');
+  if(kind!=='fight') for(const g of st.gangs||[]) if(eventOk(g)) addEv(g,'g');
+  if(kind==='all') for(const c of st.camps||[]) if(eventOk(c)) addEv(c,'c');
+  const allies=new Map(),corps=new Map();
+  for(const o of [...(st.active||[]),...(st.gangs||[]),...(st.camps||[])]){
+    for(const a of eventAlliances(o)) if(a&&a.name) allies.set(a.name,true);
+    for(const c of eventCorps(o)) if(c&&c.name) corps.set(c.name,true);
+  }
+  for(const name of allies.keys()){const n=name.toLowerCase();if(n.includes(q)) res.push([n===q?0.7:4,{t:'ally',name}])}
+  for(const name of corps.keys()){const n=name.toLowerCase();if(n.includes(q)) res.push([n===q?0.8:4,{t:'corp',name}])}
+  const label=it=>it.t==='sys'?it.s.name:it.t==='ev'?it.s.name+it.type:(it.name||'');
+  res.sort((a,b)=>a[0]-b[0]||label(a[1]).localeCompare(label(b[1])));
   sugList=res.slice(0,8).map(x=>x[1]);
   if(sugIdx>=sugList.length) sugIdx=Math.max(0,sugList.length-1);
-  if(!sugList.length){sugIdx=0;suggestEl.innerHTML='<div class="sug-empty">Система не найдена</div>';suggestEl.hidden=false;syncSuggestAria();return}
-  suggestEl.innerHTML=sugList.map((s,i)=>`<div id="sug-${s.id}" role="option" tabindex="-1" aria-selected="${i===sugIdx}" class="sug-item${i===sugIdx?' active':''}" data-sug="${s.id}"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><span>${esc(s.name)}</span><span class="sug-region">${esc(s.region||'')}</span></div>`).join('');
+  if(!sugList.length){sugIdx=0;suggestEl.innerHTML='<div class="sug-empty">Ничего не найдено</div>';suggestEl.hidden=false;syncSuggestAria();return}
+  suggestEl.innerHTML=sugList.map((it,i)=>{
+    let inner='';
+    if(it.t==='sys'){
+      const s=it.s;
+      inner=`<span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><span>${esc(s.name)}</span><span class="sug-region">${esc(s.region||'')}</span>`;
+    }else if(it.t==='ev'){
+      inner=`<span class="sug-badge sug-${it.type}">${SUG_TYPES[it.type]||'Событие'}</span><span>${esc(it.s.name)}</span><span class="sug-region">${esc(it.s.region||'')}</span>`;
+    }else{
+      inner=`<span class="sug-badge sug-${it.t}">${it.t==='ally'?'Альянс':'Корп'}</span><span>${esc(it.name)}</span><span class="sug-region">фильтр</span>`;
+    }
+    return `<div id="sug-${i}" role="option" tabindex="-1" aria-selected="${i===sugIdx}" class="sug-item${i===sugIdx?' active':''}" data-sug="${i}">${inner}</div>`;
+  }).join('');
   suggestEl.hidden=false;
   syncSuggestAria();
 }
@@ -1282,6 +1529,23 @@ function pickOrigin(id){
   id=+id;const s=sys.get(id);if(!s) return;
   origin=id;selected=id;search.value=s.name;hideSuggest();
   applyRadius();flyTo(id);panel();requestDraw();syncUrl();
+}
+function pickSuggestion(it){
+  if(!it) return;
+  if(it.t==='sys'){pickOrigin(it.id);return}
+  if(it.t==='ev'){
+    hideSuggest();if(document.activeElement===search) search.blur();
+    if(!focusFeedSystem(it.id,true,'center')){selected=it.id;panel();requestDraw()}
+    if(sys.has(it.id)) flyTo(it.id);
+    openMapPop(it.id,cv.clientWidth/2,cv.clientHeight/2);
+    return;
+  }
+  if(it.t==='ally'||it.t==='corp'){
+    if(it.t==='ally') adv.ally=it.name; else adv.corp=it.name;
+    syncAdvInputs();hideSuggest();if(document.activeElement===search) search.blur();
+    panel();requestDraw();syncUrl();
+    showToast(`${it.t==='ally'?'Альянс':'Корпорация'} «${it.name}» в фильтре`);
+  }
 }
 function applyRadius(){
   const n=clamp(parseInt(radiusEl.value,10)||0,0,60);
@@ -1302,7 +1566,7 @@ function clearFilter(){
   origin=null;radius=0;dist=null;selected=null;search.value='';radiusEl.value='0';hideSuggest();
   darkExcluded=true;showWorms=false;showCamps=true;
   kind='all';secSet.clear();
-  adv.pilots=0;adv.kills=0;adv.isk=0;adv.region='';adv.ally='';adv.ship='';adv.heat=30;
+  adv.pilots=0;adv.kills=0;adv.isk=0;adv.region='';adv.ally='';adv.corp='';adv.ship='';adv.heat=30;
   syncAdvInputs();
   updateOriginChip();panel();requestDraw();syncUrl();
 }
@@ -1321,6 +1585,7 @@ function syncUrl(){
   if((adv.heat||30)!==30) q.set('hr',String(adv.heat));
   if(adv.region) q.set('rg',adv.region);
   if(adv.ally.trim()) q.set('al',adv.ally.trim());
+  if(adv.corp.trim()) q.set('cr',adv.corp.trim());
   if(adv.ship.trim()) q.set('sh',adv.ship.trim());
   if(showWorms) q.set('wh','1');
   if(!showCamps) q.set('cp','0');
@@ -1340,6 +1605,7 @@ function applyUrlState(){
   const hr=parseInt(initialParams.hr,10);adv.heat=HEAT_MIN.includes(hr)?hr:30;
   adv.region=initialParams.rg||'';
   adv.ally=String(initialParams.al||'').slice(0,60);
+  adv.corp=String(initialParams.cr||'').slice(0,60);
   adv.ship=String(initialParams.sh||'').slice(0,80);
   showWorms=initialParams.wh==='1';
   showCamps=initialParams.cp!=='0';
@@ -1353,7 +1619,7 @@ function applyUrlState(){
   if(Number.isFinite(sid)&&sys.has(sid)) selected=sid;
   pendingShare=initialParams.share==='1'&&selected!=null;
   darkExcluded=initialParams.nd!=='1';
-  const hasFilters=!!(!darkExcluded||origin||radius>0||kind!=='all'||secSet.size||adv.pilots||adv.kills||adv.isk||adv.region||adv.ally.trim()||adv.ship.trim()||showWorms||!showCamps||adv.heat!==30);
+  const hasFilters=!!(!darkExcluded||origin||radius>0||kind!=='all'||secSet.size||adv.pilots||adv.kills||adv.isk||adv.region||adv.ally.trim()||adv.corp.trim()||adv.ship.trim()||showWorms||!showCamps||adv.heat!==30);
   restoringUrl=false;
   applyRadius();
   if(hasFilters) setFilterOpen(true,false,false);
@@ -1387,6 +1653,7 @@ function normalizeFilters(f){
       kills:clamp(parseInt(a.kills,10)||0,0,50),
       isk:iskOk,region:String(a.region||'').slice(0,80),
       ally:String(a.ally||'').slice(0,60),
+      corp:String(a.corp||'').slice(0,60),
       ship:String(a.ship||'').slice(0,80),
       heat:heat
     }
@@ -1487,6 +1754,52 @@ filterClose.addEventListener('click',()=>setFilterOpen(false));
 filterScrim.addEventListener('click',()=>setFilterOpen(false));
 if(filterBadge) filterBadge.addEventListener('click',()=>setFilterOpen(true));
 $('filterDone').addEventListener('click',()=>setFilterOpen(false));
+document.querySelectorAll('[data-layer]').forEach(b=>b.addEventListener('click',()=>{
+  const k=b.dataset.layer;
+  if(k==='camps') showCamps=!showCamps;
+  else if(k==='worms') showWorms=!showWorms;
+  else if(k==='dark') darkExcluded=!darkExcluded;
+  syncAdvInputs();panel();requestDraw();syncUrl();
+}));
+function syncLayerToggles(){
+  document.querySelectorAll('[data-layer]').forEach(b=>{
+    const k=b.dataset.layer,on=k==='camps'?showCamps:k==='worms'?showWorms:darkExcluded;
+    b.setAttribute('aria-pressed',String(!!on));
+  });
+}
+function syncCalm(){
+  const b=$('calmBtn');if(b) b.setAttribute('aria-pressed',String(calm));
+  document.documentElement.classList.toggle('calm',!!calm);
+}
+if($('calmBtn')) $('calmBtn').addEventListener('click',()=>{
+  calm=!calm;try{localStorage.setItem('zames-calm',calm?'1':'0')}catch(e){}
+  syncCalm();requestDraw();showToast(calm?'Меньше анимации: включено':'Меньше анимации: выключено');
+});
+function syncUseMe(){
+  const b=$('useMe'),me=st.me||{};if(!b) return;
+  const on=!!(me.logged_in&&me.system_id&&sys.has(+me.system_id));
+  b.hidden=!on;
+  if(on) b.textContent=`Моя система: ${me.system_name||info(me.system_id).name}`;
+}
+if($('useMe')) $('useMe').addEventListener('click',()=>{
+  const me=st.me||{};
+  if(!(me.logged_in&&me.system_id&&sys.has(+me.system_id))) return;
+  origin=+me.system_id;
+  if(radius<=0) radius=5;
+  radiusEl.value=String(radius);
+  selected=origin;search.value=info(origin).name;
+  applyRadius();flyTo(origin);syncUrl();
+});
+function syncToMap(){
+  const b=$('toMap');if(!b) return;
+  const mobile=window.matchMedia&&matchMedia('(max-width:760px)').matches;
+  b.hidden=!(mobile&&st.loaded);
+}
+if($('toMap')) $('toMap').addEventListener('click',()=>{
+  const box=$('mapbox');
+  if(box&&box.scrollIntoView) box.scrollIntoView({block:'start',behavior:reduceMotion()?'auto':'smooth'});
+  try{cv.focus({preventScroll:true})}catch(e){}
+});
 search.addEventListener('input',()=>{sugIdx=0;renderSuggest()});
 search.addEventListener('keydown',e=>{
   if(e.key==='ArrowDown'||e.key==='ArrowUp'){
@@ -1495,12 +1808,12 @@ search.addEventListener('keydown',e=>{
     suggestEl.querySelectorAll('.sug-item').forEach((el,i)=>{el.classList.toggle('active',i===sugIdx);el.setAttribute('aria-selected',i===sugIdx)});
     syncSuggestAria();
   }else if(e.key==='Enter'){
-    if(sugList.length){e.preventDefault();pickOrigin(sugList[sugIdx].id)}
+    if(sugList.length){e.preventDefault();pickSuggestion(sugList[sugIdx])}
   }else if(e.key==='Escape'){
     if(!suggestEl.hidden||sugList.length){e.preventDefault();e.stopPropagation();hideSuggest(true)}
   }
 });
-suggestEl.addEventListener('click',e=>{const b=e.target.closest('[data-sug]');if(b) pickOrigin(b.dataset.sug)});
+suggestEl.addEventListener('click',e=>{const b=e.target.closest('[data-sug]');if(b) pickSuggestion(sugList[+b.dataset.sug])});
 radiusEl.addEventListener('input',applyRadius);
 $('clearFilter').addEventListener('click',clearFilter);
 document.querySelectorAll('[data-feed-mode]').forEach(b=>b.addEventListener('click',()=>{
@@ -1529,6 +1842,13 @@ $('fAlly').addEventListener('input',e=>{
   const v=e.target.value;
   allyTimer=setTimeout(()=>{adv.ally=v;panel();requestDraw();syncUrl()},140);
 });
+let corpTimer=null;
+const fCorpEl=$('fCorp');
+if(fCorpEl) fCorpEl.addEventListener('input',e=>{
+  clearTimeout(corpTimer);
+  const v=e.target.value;
+  corpTimer=setTimeout(()=>{adv.corp=v;panel();requestDraw();syncUrl()},140);
+});
 $('helpBtn').addEventListener('click',e=>{e.stopPropagation();setHelp($('helpBox').hidden)});
 $('mapState').addEventListener('click',e=>{
   if(e.target.closest('#mapRetry')){clearTimeout(mapTimer);mapTimer=null;loadMap()}
@@ -1538,6 +1858,24 @@ document.addEventListener('click',e=>{
   if(!e.target.closest('#helpBox')&&!e.target.closest('#helpBtn')) setHelp(false);
 });
 document.addEventListener('keydown',e=>{
+  if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.defaultPrevented){
+    const tag=(e.target&&e.target.tagName)||'';
+    const typing=tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT'||!!(e.target&&e.target.isContentEditable);
+    if(!typing&&e.key==='/'){
+      e.preventDefault();if(!filterOpen) setFilterOpen(true);
+      try{search.focus({preventScroll:true})}catch(err){search.focus()}
+      return;
+    }
+    if(!typing&&(e.key==='f'||e.key==='F'||e.key==='а'||e.key==='А')){
+      e.preventDefault();setFilterOpen(!filterOpen);return;
+    }
+    if(!typing&&(e.key==='t'||e.key==='T'||e.key==='е'||e.key==='Е')){
+      e.preventDefault();
+      const cur=document.documentElement.dataset.theme||'dark';
+      const next=THEMES[(THEMES.indexOf(cur)+1)%THEMES.length];
+      applyTheme(next);showToast('Тема: '+(THEME_NAMES[next]||next));return;
+    }
+  }
   if(e.key==='Tab'&&filterOpen&&window.matchMedia&&matchMedia('(max-width:760px)').matches){
     const f=[...filterPanel.querySelectorAll('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])')].filter(el=>!el.disabled&&!el.hidden&&el.offsetParent!==null);
     if(f.length){
@@ -1597,7 +1935,7 @@ async function loadMap(){
     mapError=false;mapRetryAt=0;clearTimeout(mapTimer);mapTimer=null;
     fitted=true;fitView();
     if(!urlRestored){urlRestored=true;applyUrlState()}
-    updateLegend();requestDraw();panel();
+    updateLegend();syncUseMe();requestDraw();panel();
     if(pendingFly!=null&&sys.has(pendingFly)){const id=pendingFly;pendingFly=null;flyTo(id)}
     if(origin){updateOriginChip();panel()}
   }catch(e){
@@ -1782,6 +2120,8 @@ document.addEventListener('error',e=>{
 },true);
 mapPop.addEventListener('click',e=>{
   const sh=e.target.closest('[data-share-system]');if(sh){e.stopPropagation();shareSystem(sh.dataset.shareSystem);return}
+  const ex=e.target.closest('[data-export]');if(ex){e.stopPropagation();exportEvent(+ex.dataset.exportId,ex.dataset.exportKind,ex.dataset.export);return}
+  const mr=e.target.closest('[data-map-route]');if(mr){e.stopPropagation();toggleMapRoute(+mr.dataset.mapRoute);return}
   const b=e.target.closest('button');if(!b) return;
   if(b.dataset.brTab){e.stopPropagation();setReportTab(b.dataset.brTab,true,'mapPop');return}
   if(b.hasAttribute('data-pop-close')){closeMapPop();return}
@@ -1795,6 +2135,8 @@ mapPop.addEventListener('click',e=>{
 document.querySelector('aside').addEventListener('click',e=>{
   if(e.target.closest('a')) return;
   const sh=e.target.closest('[data-share-system]');if(sh){e.stopPropagation();shareSystem(sh.dataset.shareSystem);return}
+  const ex=e.target.closest('[data-export]');if(ex){e.stopPropagation();exportEvent(+ex.dataset.exportId,ex.dataset.exportKind,ex.dataset.export);return}
+  const mr=e.target.closest('[data-map-route]');if(mr){e.stopPropagation();toggleMapRoute(+mr.dataset.mapRoute);return}
   const brTab=e.target.closest('[data-br-tab]');
   if(brTab){e.stopPropagation();setReportTab(brTab.dataset.brTab,true,'list');return}
   const card=e.target.closest('.card');
@@ -1830,6 +2172,15 @@ const pts=new Map();
 let dragMoved=false,downAt=null,lastW=0,lastH=0;
 function local(e){const r=cv.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]}
 function showTip(x,y){
+  if(hoverCluster!=null&&hover==null&&mapPopId==null){
+    const cc=hoverCluster,text=`Скопление событий: ${cc.n} · систем: ${cc.ids.length}\nКлик — приблизить`;
+    if(tip.textContent!==text) tip.textContent=text;
+    tip.hidden=false;
+    const w=cv.clientWidth,h2=cv.clientHeight,tw=tip.offsetWidth,th=tip.offsetHeight;
+    tip.style.left=clamp(x+14,4,Math.max(4,w-tw-4))+'px';
+    tip.style.top=clamp(y+14,4,Math.max(4,h2-th-4))+'px';
+    return;
+  }
   if(hover==null||mapPopId!=null){tip.hidden=true;return}
   const s=info(hover),h=heatList().find(hh=>+hh[0]===hover);
   const lines=[`${s.name}  ${secText(s.sec)}`,`${s.region||'—'}`,`Потерь за ${periodShort(adv.heat)}: ${h?h[1]:0}`];
@@ -1927,16 +2278,27 @@ function eventHitAt(x,y){
   }
   return best;
 }
+function clusterAt(x,y){
+  const cl=clusterList();if(!cl) return null;
+  for(const cc of cl){const rr=(cc.r||(10+Math.sqrt(cc.n)*4.2))+4;if(Math.hypot(x-cc.x,y-cc.y)<=rr) return cc}
+  return null;
+}
+function zoomCluster(cl){
+  const w=cv.clientWidth||1,h=cv.clientHeight||1,k=clamp(view.k*2.4,.15,40);
+  animateView({k,x:w/2-cl.wx*k,y:h/2-cl.wy*k});
+  hoverCluster=null;tip.hidden=true;requestDraw();
+}
 function hoverAt(x,y){
-  const ev=eventHitAt(x,y),best=ev!=null?ev:nearestAt(x,y,9);
-  cv.classList.toggle('over-event',ev!=null);
-  if(best!==hover){hover=best;requestDraw()}
+  const clu=clusterAt(x,y);
+  const ev=clu?null:eventHitAt(x,y),best=ev!=null?ev:clu?null:nearestAt(x,y,9);
+  cv.classList.toggle('over-event',ev!=null||!!clu);
+  if(best!==hover||clu!==hoverCluster){hover=best;hoverCluster=clu;requestDraw()}
   showTip(x,y);
 }
 cv.addEventListener('pointerdown',e=>{
   if(e.pointerType==='mouse'&&e.button!==0) return;
   const [x,y]=local(e);pts.set(e.pointerId,{x,y});downAt={x,y};dragMoved=false;anim=null;
-  hover=null;tip.hidden=true;cv.classList.remove('over-event');cv.classList.add('dragging');
+  hover=null;hoverCluster=null;tip.hidden=true;cv.classList.remove('over-event');cv.classList.add('dragging');
   try{cv.setPointerCapture(e.pointerId)}catch(err){}
   requestDraw();
 });
@@ -1967,6 +2329,8 @@ function endPtr(e){
   if(!pts.size){cv.classList.remove('dragging');downAt=null}
   if(wasSingle&&!dragMoved&&e.type==='pointerup'){
     const [x,y]=local(e),maxPx=e.pointerType==='mouse'?12:24;
+    const clu=clusterAt(x,y);
+    if(clu){zoomCluster(clu);return}
     const ev=eventHitAt(x,y),best=ev!=null?ev:nearestAt(x,y,maxPx);
     if(best!=null){
       hover=best;
@@ -1978,7 +2342,7 @@ function endPtr(e){
 }
 cv.addEventListener('pointerup',endPtr);
 cv.addEventListener('pointercancel',endPtr);
-cv.addEventListener('pointerleave',e=>{if(e.pointerType!=='mouse') return;hover=null;tip.hidden=true;cv.classList.remove('over-event');requestDraw()});
+cv.addEventListener('pointerleave',e=>{if(e.pointerType!=='mouse') return;hover=null;hoverCluster=null;tip.hidden=true;cv.classList.remove('over-event');requestDraw()});
 cv.addEventListener('keydown',e=>{
   const w=cv.clientWidth,h=cv.clientHeight;
   if(e.key==='ArrowLeft'||e.key==='ArrowRight'||e.key==='ArrowUp'||e.key==='ArrowDown'){
@@ -2033,6 +2397,26 @@ window.addEventListener('resize',()=>{onResize();syncTopbarHeight();if(filterOpe
 syncTopbarHeight();
 if(window.ResizeObserver) new ResizeObserver(syncTopbarHeight).observe(document.querySelector('.topbar'));
 
+let sse=null,sseLive=false,sseTs=null,sseRetry=null;
+function startStream(){
+  if(sse||!window.EventSource) return;
+  try{sse=new EventSource('api/stream')}catch(e){sse=null;return}
+  sse.onopen=()=>{sseLive=true;updateFeed()};
+  sse.onmessage=e=>{
+    let d=null;try{d=JSON.parse(e.data)}catch(err){}
+    if(!d||d.ts==null) return;
+    if(sseTs===null){sseTs=+d.ts;return}
+    if(+d.ts===sseTs) return;
+    sseTs=+d.ts;
+    if(!loadBusy) load();
+  };
+  sse.onerror=()=>{
+    sseLive=false;
+    if(sse){try{sse.close()}catch(e){} sse=null}
+    clearTimeout(sseRetry);
+    sseRetry=setTimeout(startStream,30000);
+  };
+}
 function saveFeedCache(feed){
   try{
     const text=JSON.stringify({at:Date.now(),feed});
@@ -2080,6 +2464,9 @@ async function load(){
       meFlew=true;
       if(sys.size) flyTo(me.system_id);else pendingFly=+me.system_id;
     }
+    if(!origin&&radius>0&&me&&me.logged_in&&me.system_id&&sys.has(+me.system_id)){
+      origin=+me.system_id;search.value=info(origin).name;applyRadius();
+    }
     renderAuth();updateFeed();renderFeedError();panel();requestDraw();
     if(statusPopEl&&!statusPopEl.hidden) loadStatus(false);
     openPendingShare();
@@ -2091,8 +2478,9 @@ async function load(){
   }finally{
     loadBusy=false;
     clearTimeout(loadTimer);
-    retryAt=Date.now()+POLL_MS;
-    loadTimer=setTimeout(load,POLL_MS);
+    const wait=sseLive?60000:POLL_MS;
+    retryAt=Date.now()+wait;
+    loadTimer=setTimeout(load,wait);
     renderFeedError();updateTimers();
   }
 }
@@ -2105,6 +2493,8 @@ let initialTheme='dark';
 try{initialTheme=localStorage.getItem('zames-theme')||'dark'}catch(e){}
 setFilterOpen(filterOpen,false,false);
 applyTheme(initialTheme);
+syncCalm();
+startStream();
 loadMap();
 load();
 syncNewsTabs();

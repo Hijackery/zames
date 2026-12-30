@@ -167,6 +167,14 @@ def main():
             def setup_routes(page):
                 page.route("**/api/fights", lambda r: r.fulfill(
                     status=200, content_type="application/json", body=json.dumps(fights)))
+                page.route("**/api/stream*", lambda r: r.fulfill(
+                    status=200, content_type="text/event-stream", body=": ok\n\n"))
+                page.route("**/api/stats*", lambda r: r.fulfill(
+                    status=200, content_type="application/json", body=json.dumps({
+                        "hours": 6, "starts": [1767225600 + i * 3600 for i in range(6)],
+                        "counts": [1, 0, 3, 2, 0, 4], "total": 10,
+                        "top": [{"system_id": 30000142, "name": "Jita", "region": "The Forge", "sec": 0.95, "kills": 4}],
+                        "region": "", "ally": ""})))
                 page.route("**/api/map", lambda r: r.fulfill(
                     status=200, content_type="application/json", body=json.dumps(map_data)))
                 page.route("**/api/status", lambda r: r.fulfill(
