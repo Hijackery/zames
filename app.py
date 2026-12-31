@@ -57,6 +57,19 @@ CAPITAL_TYPES = frozenset((
     42126, 42241, 42242, 42243, 45645, 45647, 45649, 52907, 73787, 73790, 73792, 73793,
     77281, 77283, 77284, 77288, 78576, 87381, 92822, 92823, 92824, 92825,
 ))
+# Роли кораблей по группам SDE (категория Ship = 6).
+ROLE_GROUPS = {
+    "Логистика": ("Logistics",),
+    "Интердикторы": ("Interdictor", "Heavy Interdiction Cruiser"),
+    "EWAR": ("Electronic Attack Ship", "Combat Recon Ship", "Force Recon Ship"),
+    "Бустеры": ("Command Ship", "Command Destroyer", "Industrial Command Ship",
+                "Expedition Command Ship"),
+    "Капиталы": ("Titan", "Dreadnought", "Carrier", "Supercarrier", "Force Auxiliary",
+                "Capital Industrial Ship", "Lancer Dreadnought", "Command Carrier"),
+    "Такл": ("Interceptor",),
+}
+_ROLE_BY_GROUP = {name.casefold(): role for role, names in ROLE_GROUPS.items() for name in names}
+FORECAST_LABELS = {"high": "высокий", "medium": "средний", "low": "низкий"}
 ESI_MARKET_PRICES = f"{ESI}/latest/markets/prices/?datasource=tranquility"
 DOTLAN_ENABLED = os.getenv("DOTLAN_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off")
 MAX_SESSIONS = int(os.getenv("MAX_SESSIONS", 500))
@@ -97,6 +110,9 @@ MAX_BODY = max(1024, int(os.getenv("MAX_BODY", 64 * 1024)))
 sso_meta = {"urls": None, "ts": 0}
 sessions, auth_states = {}, {}
 types_cache = {}
+ship_groups = {}
+type_names = {}
+neighbors = {}
 news_cache = {cat: {"ts": 0, "tried": 0, "items": []} for cat in NEWS_FEEDS}
 status_cache = {"ts": 0, "tried": 0, "data": None}
 market_cache = {"ts": 0, "tried": 0, "prev": {}, "data": None}
@@ -640,9 +656,60 @@ def _decode_kill(x):
                 ids = {c for c in (int(v) for v in cs[:1000] if isinstance(v, int) and not isinstance(v, bool)) if c > 0}
                 if ids:
                     att_corps[ai] = ids
+        att_pilots = {}
+        raw_pilots = x.get("att_pilots")
+        if isinstance(raw_pilots, dict):
+            for a, plist in list(raw_pilots.items())[:1000]:
+                try:
+                    ai = int(a)
+                except Exception:
+                    continue
+                if ai < 0 or not isinstance(plist, list):
+                    continue
+                rows = []
+                for p in plist[:2000]:
+                    if not isinstance(p, dict):
+                        continue
+                    pid, ship = p.get("id"), p.get("ship")
+                    if not valid_id(pid) or not valid_id(ship):
+                        continue
+                    corp = p.get("corp")
+                    if not valid_id(corp):
+                        corp = None
+                    dmg = p.get("damage")
+                    if isinstance(dmg, bool) or not isinstance(dmg, (int, float)) or not math.isfinite(dmg) or dmg < 0:
+                        dmg = None
+                    weapon = p.get("weapon")
+                    if not valid_id(weapon):
+                        weapon = None
+                    rows.append({"id": pid, "corp": corp, "ship": ship,
+                                 "damage": dmg, "weapon": weapon})
+                if rows:
+                    att_pilots[ai] = rows
+        v_dmg = x.get("victim_damage_taken")
+        if isinstance(v_dmg, bool) or not isinstance(v_dmg, (int, float)) or not math.isfinite(v_dmg) or v_dmg < 0:
+            v_dmg = None
+        v_items = []
+        raw_items = x.get("victim_items")
+        if isinstance(raw_items, list):
+            for it in raw_items[:1000]:
+                if not isinstance(it, dict):
+                    continue
+                tid = it.get("type_id")
+                if not valid_id(tid):
+                    continue
+                v_items.append({"type_id": tid, "flag": it.get("flag"),
+                                "destroyed": it.get("destroyed", 0),
+                                "dropped": it.get("dropped", 0)})
+        final_blow = x.get("final_blow")
+        if not valid_id(final_blow):
+            final_blow = None
         return {"id": kid, "system": sid, "ts": float(ts), "isk": isk,
                 "victim": victim, "vship": vship, "v_ally": v_ally, "v_corp": v_corp,
                 "aships": aships, "att_allyships": att, "att_allycorps": att_corps,
+                "att_pilots": att_pilots,
+                "victim_damage_taken": v_dmg, "victim_items": v_items,
+                "final_blow": final_blow,
                 "attacker_alliances": _id_set(x.get("attacker_alliances") or []),
                 "pilots": _id_set(x.get("pilots") or []),
                 "attackers": _id_set(x.get("attackers") or []),
@@ -672,7 +739,8 @@ def state_payload():
                 total += len(items)
         ended_view = _jsonable(ended)
         return {"version": 1, "saved": time.time(), "seq": int(status.get("seq") or 0),
-                "recent": _jsonable(rec), "ended": ended_view, "names": _jsonable(names),
+                "recent": _jsonable(rec), "ended": ended_view,
+                "names": _jsonable(names), "pilot_names": _jsonable(pilot_names),
                 "limits": {"systems": MAX_STATE_SYSTEMS, "kills": MAX_STATE_KILLS,
                            "per_system": MAX_KILLS_PER_SYSTEM}}
 
@@ -799,7 +867,7 @@ def _journal_path(path):
 
 
 def _build_baseline(payload, gen, path):
-    kills, names = {}, {}
+    kills, names, pilot_names = {}, {}, {}
     raw_recent = payload.get("recent") if isinstance(payload.get("recent"), dict) else {}
     for sid, bucket in raw_recent.items():
         if not isinstance(bucket, dict):
@@ -812,7 +880,12 @@ def _build_baseline(payload, gen, path):
     for k, v in raw_names.items():
         if isinstance(v, str):
             names[str(k)] = v
+    raw_pilot = payload.get("pilot_names") if isinstance(payload.get("pilot_names"), dict) else {}
+    for k, v in raw_pilot.items():
+        if isinstance(v, str):
+            pilot_names[str(k)] = v
     return {"path": path, "gen": gen, "kills": kills, "names": names,
+            "pilot_names": pilot_names,
             "ended": _state_sig(payload.get("ended", [])),
             "seq": payload.get("seq", 0), "saves": 0}
 
@@ -885,10 +958,16 @@ def save_state():
                              if isinstance(v, str)}
                 names_set = {k: v for k, v in names_now.items() if base["names"].get(k) != v}
                 names_del = [k for k in base["names"] if k not in names_now]
+                pilots_now = {str(k): v for k, v in (payload.get("pilot_names") or {}).items()
+                              if isinstance(v, str)}
+                pilots_set = {k: v for k, v in pilots_now.items()
+                              if base.get("pilot_names", {}).get(k) != v}
+                pilots_del = [k for k in base.get("pilot_names", {}) if k not in pilots_now]
                 ended_sig = _state_sig(payload.get("ended", []))
                 ended_changed = ended_sig != base["ended"]
                 seq = payload.get("seq", 0)
-                if not (upserts or deletes or names_set or names_del or ended_changed or seq != base["seq"]):
+                if not (upserts or deletes or names_set or names_del or pilots_set or pilots_del
+                        or ended_changed or seq != base["seq"]):
                     metrics_counts["state_saved"] += 1
                     state_dirty.clear()
                     return True
@@ -902,6 +981,10 @@ def save_state():
                     body["names_set"] = names_set
                 if names_del:
                     body["names_del"] = names_del
+                if pilots_set:
+                    body["pilot_names_set"] = pilots_set
+                if pilots_del:
+                    body["pilot_names_del"] = pilots_del
                 if ended_changed:
                     body["ended"] = payload.get("ended", [])
                 crc = hashlib.sha256(_state_sig(body).encode()).hexdigest()
@@ -926,6 +1009,7 @@ def save_state():
                         pass
                     base["kills"] = kills_sig
                     base["names"] = names_now
+                    base["pilot_names"] = pilots_now
                     base["ended"] = ended_sig
                     base["seq"] = seq
                     base["saves"] = base.get("saves", 0) + 1
@@ -1003,10 +1087,20 @@ def _apply_state(data):
             continue
         if valid_id(ki) and isinstance(v, str) and len(v) <= 256:
             nms[ki] = v
+    pns = {}
+    raw_pilots = data.get("pilot_names") if isinstance(data.get("pilot_names"), dict) else {}
+    for k, v in list(raw_pilots.items())[:20000]:
+        try:
+            ki = int(k)
+        except Exception:
+            continue
+        if valid_id(ki) and isinstance(v, str) and len(v) <= 256:
+            pns[ki] = v
     with lock:
         recent.clear(); recent.update(rec)
         ended[:] = end
         names.clear(); names.update(nms)
+        pilot_names.clear(); pilot_names.update(pns)
         seq = data.get("seq", 0)
         if isinstance(seq, int) and not isinstance(seq, bool) and seq >= 0:
             status["seq"] = seq
@@ -1079,6 +1173,15 @@ def _apply_journal(data, path, gen):
                     raw_names[str(k)] = v
             for k in body.get("names_del") or []:
                 raw_names.pop(str(k), None)
+            raw_pilots = data.get("pilot_names")
+            if not isinstance(raw_pilots, dict):
+                raw_pilots = {}
+                data["pilot_names"] = raw_pilots
+            for k, v in (body.get("pilot_names_set") or {}).items():
+                if isinstance(v, str):
+                    raw_pilots[str(k)] = v
+            for k in body.get("pilot_names_del") or []:
+                raw_pilots.pop(str(k), None)
             if "ended" in body:
                 data["ended"] = body["ended"]
             if isinstance(body.get("seq"), int) and not isinstance(body.get("seq"), bool):
@@ -1175,6 +1278,7 @@ def parse(msg, now=None):
             v_ally = None
         people = [victim] + attackers
         aships, att_ships, att_alliances, att_corps = Counter(), {}, set(), {}
+        att_pilots = {}
         for p in attackers:
             t = p.get("ship_type_id")
             if not valid_id(t):
@@ -1188,14 +1292,35 @@ def parse(msg, now=None):
             d[t] += 1
             if c:
                 att_corps.setdefault(a, set()).add(c)
+            if valid_id(p.get("character_id")):
+                att_pilots.setdefault(a, []).append({"id": p["character_id"], "corp": c if c else None, "ship": t,
+                                                     "damage": p.get("damage_done") if isinstance(p.get("damage_done"), (int, float)) else None,
+                                                     "weapon": p.get("weapon_type_id") if valid_id(p.get("weapon_type_id")) else None})
         v_corp = victim.get("corporation_id") if valid_id(victim.get("corporation_id")) else None
+        v_damage = victim.get("damage_taken") if isinstance(victim.get("damage_taken"), (int, float)) else None
+        v_items = []
+        for it in (victim.get("items") or []):
+            if not isinstance(it, dict):
+                continue
+            tid = it.get("item_type_id")
+            if not valid_id(tid):
+                continue
+            v_items.append({"type_id": tid, "flag": it.get("flag"),
+                            "destroyed": it.get("quantity_destroyed", 0),
+                            "dropped": it.get("quantity_dropped", 0)})
         k = {"id": kid, "system": sid, "ts": ts, "isk": isk,
              "victim": victim.get("character_id") if valid_id(victim.get("character_id")) else None,
              "vship": vship, "v_ally": v_ally, "v_corp": v_corp,
              "aships": dict(aships),
              "att_allyships": {a: dict(c) for a, c in att_ships.items()},
+             "att_pilots": att_pilots,
+             "att_damage": {a: {str(p.get("character_id")): p.get("damage_done") for p in attackers if p.get("alliance_id") == a and valid_id(p.get("character_id")) and isinstance(p.get("damage_done"), (int, float))} for a in att_alliances},
+             "att_weapons": {a: {str(p.get("character_id")): p.get("weapon_type_id") for p in attackers if p.get("alliance_id") == a and valid_id(p.get("character_id")) and valid_id(p.get("weapon_type_id"))} for a in att_alliances},
              "att_allycorps": att_corps,
+             "victim_damage_taken": v_damage,
+             "victim_items": v_items,
              "attacker_alliances": att_alliances,
+             "final_blow": (next((p.get("character_id") for p in attackers if p.get("final_blow") and valid_id(p.get("character_id"))), None)),
              "pilots": {p["character_id"] for p in people if valid_id(p.get("character_id"))},
              "attackers": {p["character_id"] for p in attackers if valid_id(p.get("character_id"))},
              "alliances": {p["alliance_id"] for p in people if valid_id(p.get("alliance_id"))}}
@@ -1220,6 +1345,8 @@ def note_affinity(k):
 
 def add(k):
     with lock:
+        if k["id"] in (active.get(k["system"], {}).get("kills") or {}) or k["id"] in (recent.get(k["system"], {}) or {}):
+            return
         recent.setdefault(k["system"], {})[k["id"]] = k
         if k["system"] in active:
             active[k["system"]]["kills"][k["id"]] = k
@@ -1459,19 +1586,109 @@ def loss_stats(region="", ally="", now=None):
             "top": top_systems, "region": region, "ally": ally or ""}
 
 
+def role_for_group(group):
+    return _ROLE_BY_GROUP.get(str(group or "").strip().casefold(), "Прочее")
+
+
+def ship_role(type_id):
+    if not valid_id(type_id):
+        return None
+    with lock:
+        group = ship_groups.get(type_id)
+    return role_for_group(group) if group else None
+
+
+def battle_forecast(sid, kills, now=None):
+    """Оценка риска повторной встречи в системе по факторам. Не вероятность."""
+    now = time.time() if now is None else now
+    with lock:
+        rec = [k for k in (recent.get(sid) or {}).values() if isinstance(k, dict)]
+        active_now = sid in active
+        nb = sorted(neighbors.get(sid) or ())
+        nb_rec = [k for n in nb for k in (recent.get(n) or {}).values() if isinstance(k, dict)]
+    merged = {}
+    for k in list(kills or []) + rec:
+        key = k.get("id") if k.get("id") is not None else id(k)
+        merged[key] = k
+    allk = list(merged.values())
+    ts_values = [float(k.get("ts") or 0) for k in allk if k.get("ts")]
+    last_ago = int(max(0, now - max(ts_values))) if ts_values else None
+    k30 = sum(1 for k in allk if now - float(k.get("ts") or 0) <= 1800)
+    nb15 = sum(1 for k in nb_rec if now - float(k.get("ts") or 0) <= 900)
+    pilots30 = set()
+    for k in allk:
+        if now - float(k.get("ts") or 0) <= 1800:
+            pilots30.update(k.get("attackers") or ())
+    gang_on = len(pilots30) >= GANG_MIN and k30 >= CAMP_MIN_KILLS
+    caps = 0
+    for k in kills or []:
+        if k.get("vship") in CAPITAL_TYPES:
+            caps += 1
+        caps += sum(n for t, n in (k.get("aships") or {}).items() if t in CAPITAL_TYPES)
+    score = 0
+    if active_now:
+        score += 4
+    if k30 >= 5:
+        score += 2
+    elif k30 >= 1:
+        score += 1
+    if last_ago is not None and last_ago <= 15 * 60:
+        score += 1
+    if nb15 >= 3:
+        score += 1
+    if gang_on:
+        score += 1
+    if caps:
+        score += 1
+    level = "high" if score >= 4 else "medium" if score >= 2 else "low"
+    factors = [
+        {"key": "active", "label": "Активный бой в системе сейчас",
+         "value": "да" if active_now else "нет", "on": active_now},
+        {"key": "last_kill", "label": "Последний килл в системе",
+         "value": (str(last_ago // 60) + " мин назад") if last_ago is not None else "нет данных",
+         "on": last_ago is not None and last_ago <= 15 * 60},
+        {"key": "kills30", "label": "Киллов в системе за 30 мин",
+         "value": str(k30), "on": k30 >= 1},
+        {"key": "neighbors", "label": "Киллов у соседних систем за 15 мин",
+         "value": str(nb15) if nb else "нет данных SDE", "on": nb15 >= 3},
+        {"key": "gang", "label": "Ганг или кемп в системе",
+         "value": (str(len(pilots30)) + " атакующих за 30 мин") if k30 else "нет данных",
+         "on": gang_on},
+        {"key": "capitals", "label": "Капиталы в составе боя",
+         "value": str(caps) if caps else "нет", "on": caps > 0},
+    ]
+    return {"level": level, "label": FORECAST_LABELS[level], "score": score,
+            "at": int(now), "factors": factors, "neighbors": len(nb)}
+
+
 def ships(kills):
     lost, used, sides = Counter(), Counter(), {}
+    used_keys = set()
     for k in kills:
         if k.get("vship"):
             lost[k["vship"]] += 1
-        used.update(k.get("aships") or {})
+        # unique attacker pairs pilot+ship; unknown pilots counted per kill
+        known = Counter()
+        for aid, pilots in (k.get("att_pilots") or {}).items():
+            for p in pilots or []:
+                if valid_id(p.get("id")) and valid_id(p.get("ship")):
+                    known[p["ship"]] += 1
+                    key = (p["id"], p["ship"])
+                    if key not in used_keys:
+                        used_keys.add(key)
+                        used[p["ship"]] += 1
+        for ship, n in (k.get("aships") or {}).items():
+            unk = n - known.get(ship, 0)
+            if unk > 0:
+                used[ship] += unk
         aid = k.get("v_ally") or 0
         side = sides.setdefault(aid, {"id": aid, "kills": 0, "isk": 0, "ships": Counter()})
         side["kills"] += 1
         side["isk"] += k.get("isk", 0)
         if k.get("vship"):
             side["ships"][k["vship"]] += 1
-    pack = lambda c, n=None: [{"id": t, "name": names.get(t, str(t)), "n": c}
+    pack = lambda c, n=None: [{"id": t, "name": names.get(t, str(t)), "n": c,
+                              "role": ship_role(t)}
                               for t, c in (c.most_common(n) if n else c.most_common())]
     loss_sides = []
     for aid, side in sorted(sides.items(), key=lambda kv: (-kv[1]["isk"], -kv[1]["kills"], kv[0]))[:8]:
@@ -1497,6 +1714,14 @@ def battle_sides(kills):
         ids.add(k.get("v_ally") or 0)
         ids.update((k.get("att_allyships") or {}).keys())
     missing = {k.get("victim") for k in kills if k.get("victim") and k.get("victim") not in pilot_names}
+    for k in kills:
+        fb = k.get("final_blow")
+        if fb and fb not in pilot_names:
+            missing.add(fb)
+        for p in (k.get("att_pilots") or {}).values():
+            for x in p or []:
+                if x.get("id") and x["id"] not in pilot_names:
+                    missing.add(x["id"])
     if missing:
         try:
             got = esi_names(missing)
@@ -1548,8 +1773,9 @@ def battle_sides(kills):
     groups = {}
 
     def group(root):
-        return groups.setdefault(root, {"ids": set(), "corps": set(), "corp_counts": Counter(), "kills": 0, "isk": 0,
-                                        "lost": Counter(), "used": Counter(), "pilots_lost": []})
+        return groups.setdefault(root, {"ids": set(), "corps": set(), "corp_counts": Counter(), "kills": 0, "isk": 0, "isk_destroyed": 0,
+                                        "lost": Counter(), "used": Counter(), "used_keys": set(),
+                                        "pilots_lost": [], "pilots_attacked": []})
 
     for k in kills:
         v = k.get("v_ally") or 0
@@ -1564,17 +1790,37 @@ def battle_sides(kills):
         if k.get("vship"):
             g["lost"][k["vship"]] += 1
         if k.get("victim"):
-            g["pilots_lost"].append({"id": k["victim"], "corp": k.get("v_corp"), "ship": k.get("vship")})
+            g["pilots_lost"].append({"id": k["victim"], "corp": k.get("v_corp"), "ship": k.get("vship"),
+                                     "kill_id": k.get("id"), "isk": k.get("isk", 0),
+                                     "damage": 0, "damage_taken": k.get("victim_damage_taken")})
         for aid, sc in (k.get("att_allyships") or {}).items():
             h = group(find(aid))
             if aid:
                 h["ids"].add(aid)
-            h["used"].update(sc)
+            # unique attacker pairs
+            known = Counter()
+            for p in (k.get("att_pilots") or {}).get(aid, []):
+                if valid_id(p.get("id")) and valid_id(p.get("ship")):
+                    known[p["ship"]] += 1
+                    key = (p["id"], p["ship"])
+                    if key not in h["used_keys"]:
+                        h["used_keys"].add(key)
+                        h["used"][p["ship"]] += 1
+            for ship, n in sc.items():
+                unk = n - known.get(ship, 0)
+                if unk > 0:
+                    h["used"][ship] += unk
             for c in (k.get("att_allycorps") or {}).get(aid, ()):
                 h["corps"].add(c)
                 h["corp_counts"][c] += 1
+            for p in (k.get("att_pilots") or {}).get(aid, []):
+                h["pilots_attacked"].append({"id": p["id"], "corp": p.get("corp"), "ship": p.get("ship"),
+                                              "damage": p.get("damage"), "weapon": p.get("weapon")})
+            # attribute destroyed ISK to attacking side
+            h["isk_destroyed"] += k.get("isk", 0)
 
-    pack = lambda c: [{"id": t, "name": names.get(t, str(t)), "n": n} for t, n in c.most_common()]
+    pack = lambda c: [{"id": t, "name": names.get(t, str(t)), "n": n, "role": ship_role(t)}
+                      for t, n in c.most_common()]
     out = []
     for root, g in groups.items():
         member_ids = sorted({a for a in g["ids"] if a})
@@ -1589,15 +1835,54 @@ def battle_sides(kills):
                        key=lambda x: (x["name"].casefold(), x["id"]))
         pilots_lost = [{"id": p["id"], "name": pilot_names.get(p["id"], str(p["id"])),
                         "corp_id": p["corp"], "corp_name": names.get(p["corp"], str(p["corp"])) if p["corp"] else None,
-                        "ship_id": p["ship"], "ship_name": names.get(p["ship"], str(p["ship"])) if p["ship"] else None}
+                        "ship_id": p["ship"], "ship_name": names.get(p["ship"], str(p["ship"])) if p["ship"] else None,
+                        "kill_id": p.get("kill_id"), "isk": p.get("isk", 0),
+                        "damage": p.get("damage") or 0, "damage_taken": p.get("damage_taken"),
+                        "role": ship_role(p["ship"]), "lost": True}
                        for p in g["pilots_lost"]]
+        attacked_seen = {}
+        for p in g["pilots_attacked"]:
+            row = {"id": p["id"], "name": pilot_names.get(p["id"], str(p["id"])),
+                   "corp_id": p["corp"], "corp_name": names.get(p["corp"], str(p["corp"])) if p["corp"] else None,
+                   "ship_id": p["ship"], "ship_name": names.get(p["ship"], str(p["ship"])) if p["ship"] else None,
+                   "damage": p.get("damage"), "weapon": p.get("weapon"),
+                   "weapon_name": type_names.get(p.get("weapon")) if p.get("weapon") else None,
+                   "role": ship_role(p["ship"]), "lost": False}
+            cur = attacked_seen.get(row["id"])
+            if cur is None:
+                attacked_seen[row["id"]] = row
+                continue
+            if row["damage"] is not None:
+                cur["damage"] = (cur["damage"] or 0) + row["damage"]
+            if not cur.get("weapon") and row.get("weapon"):
+                cur["weapon"] = row["weapon"]
+                cur["weapon_name"] = row["weapon_name"]
+        pilots_attacked = list(attacked_seen.values())
+        # dedupe: if pilot lost and attacked, keep one row and merge dealt damage
+        by_id = {}
+        for p in pilots_lost:
+            by_id[p["id"]] = p
+        for p in pilots_attacked:
+            cur = by_id.get(p["id"])
+            if cur is None:
+                by_id[p["id"]] = p
+            else:
+                if not cur.get("damage") and p.get("damage"):
+                    cur["damage"] = p.get("damage")
+                if not cur.get("weapon") and p.get("weapon"):
+                    cur["weapon"] = p.get("weapon")
+                    cur["weapon_name"] = p.get("weapon_name")
+        pilots = list(by_id.values())
         out.append({"key": root, "name": name,
                     "alliances": [{"id": a, "name": names.get(a, str(a))} for a in member_ids],
                     "corps": corps, "corp_counts": {str(c): g["corp_counts"].get(c, 0) for c in g["corps"]},
                     "pilots_lost": pilots_lost,
+                    "pilots_attacked": pilots_attacked,
+                    "pilots": pilots,
                     "estimated": True,
-                    "kills_lost": g["kills"], "isk_lost": g["isk"],
+                    "kills_lost": g["kills"], "isk_lost": g["isk"], "isk_destroyed": g["isk_destroyed"],
                     "lost_total": sum(g["lost"].values()), "used_total": sum(g["used"].values()),
+                    "ships_in_battle": sum(g["lost"].values()) + sum(g["used"].values()),
                     "ships_lost": pack(g["lost"]), "ships_used": pack(g["used"])})
     return sorted(out, key=lambda x: (-x["isk_lost"], -x["kills_lost"], x["key"] or 0))
 
@@ -1624,17 +1909,33 @@ def view(f):
             bars[14 - age] += 1
     top = Counter(a for k in kills for a in k["alliances"]).most_common(4)
     s = systems.get(f["system"], {})
+    sh = ships(kills)
     return {"system_id": f["system"], "name": s.get("name", str(f["system"])),
             "sec": s.get("sec"), "region": s.get("region", ""), "kills": len(kills),
             "pilots": len(set().union(*(k["pilots"] for k in kills))),
             "isk": sum(k["isk"] for k in kills), "bars": bars,
             "series": kill_series(kills, now),
-            "minutes": int((now - min(k["ts"] for k in kills)) // 60),
+            "kill_list": [{"ts": k.get("ts"), "pilot": pilot_names.get(k.get("victim"), str(k.get("victim"))) if k.get("victim") else "—",
+                           "pilot_id": k.get("victim"),
+                           "ship_id": k.get("vship"), "ship_name": names.get(k.get("vship"), str(k.get("vship"))) if k.get("vship") else "—",
+                           "role": ship_role(k.get("vship")),
+                           "isk": k.get("isk", 0), "id": k.get("id"),
+                           "items": [{"type_id": it.get("type_id"),
+                                      "name": type_names.get(it.get("type_id")) or names.get(it.get("type_id")),
+                                      "flag": it.get("flag"), "destroyed": it.get("destroyed"),
+                                      "dropped": it.get("dropped")}
+                                     for it in (k.get("victim_items") or []) if isinstance(it, dict)],
+                           "final_blow": pilot_names.get(k.get("final_blow"), str(k.get("final_blow"))) if k.get("final_blow") else "—",
+                           "final_blow_id": k.get("final_blow"),
+                           "damage_taken": k.get("victim_damage_taken"),
+                           "n_attackers": len(k.get("attackers", ()))} for k in sorted(kills, key=lambda x: x.get("ts", 0))],
+            "minutes": int((max((k.get("ts", now) for k in kills), default=now) - min(k.get("ts", now) for k in kills)) // 60) if kills else 0,
             "trend": sum(bars[10:]) - sum(bars[5:10]),
             "alliances": [{"id": a, "name": names.get(a, "…")} for a, _ in top],
             "dark": any(99004804 in k.get("alliances", ()) for k in kills),
             "corps": event_corps(kills),
-            "ships": ships(kills), "ended": f.get("ended")}
+            "forecast": battle_forecast(f["system"], kills, now),
+            "ships": sh, "ended": f.get("ended")}
 
 
 def gang_trail(kills):
@@ -1928,12 +2229,17 @@ def load_map():
                 p = y.get("position2D") or {"x": y["position"]["x"], "y": y["position"]["z"]}
                 rows.append([sid, p["x"], p["y"], round(info["sec"], 2), info["name"], info["region"], 1 if sid >= 31000000 else 0])
             gates = set()
+            adj = {}
             for y in table("mapStargates"):
                 a, b = y["solarSystemID"], y["destination"]["solarSystemID"]
                 if a != b:
                     gates.add((min(a, b), max(a, b)))
+                    adj.setdefault(a, set()).add(b)
+                    adj.setdefault(b, set()).add(a)
             payload = json.dumps({"systems": rows, "gates": sorted(gates)}).encode()
             with lock:
+                neighbors.clear()
+                neighbors.update(adj)
                 systems.update(local)
                 map_gz = gzip.compress(payload)
                 map_raw = payload
@@ -1942,6 +2248,46 @@ def load_map():
         except Exception as e:
             log_json("warn", "sde.failed", error=type(e).__name__, detail=str(e)[:200])
             time.sleep(60)
+
+
+def load_ship_roles():
+    """Загрузка групп кораблей из SDE: typeID → группа → роль."""
+    def raw(url):
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=90) as r:
+            b = r.read()
+        return gzip.decompress(b) if b[:2] == b"\x1f\x8b" else b
+    while True:
+        try:
+            tables = json.loads(raw(SDE))["tables"]
+            groups = [json.loads(l) for l in raw(urljoin(SDE, tables["groups"]["jsonl"]["url"])).splitlines() if l]
+            gnames = {g.get("groupID"): (g.get("name") or {}).get("en") for g in groups
+                      if g.get("categoryID") == 6 and (g.get("name") or {}).get("en")}
+            mapping, tnames = {}, {}
+            for line in raw(urljoin(SDE, tables["types"]["jsonl"]["url"])).splitlines():
+                if not line:
+                    continue
+                t = json.loads(line)
+                tid, gid = t.get("typeID"), t.get("groupID")
+                if not valid_id(tid):
+                    continue
+                en = (t.get("name") or {}).get("en")
+                if isinstance(en, str) and en:
+                    tnames[tid] = en
+                if gid in gnames:
+                    mapping[tid] = gnames[gid]
+            if mapping:
+                with lock:
+                    ship_groups.clear()
+                    ship_groups.update(mapping)
+                    type_names.clear()
+                    type_names.update(tnames)
+                    status["roles"] = True
+                log_json("info", "sde.roles_loaded", types=len(mapping), names=len(tnames))
+                return
+        except Exception as e:
+            log_json("warn", "sde.roles_failed", error=type(e).__name__, detail=str(e)[:200])
+        time.sleep(60)
 
 
 def sso_endpoints():
@@ -2489,6 +2835,29 @@ class Web(BaseHTTPRequestHandler):
                        "systems": len(systems) if status["map"] else 0}
             self.send(json.dumps(payload).encode(), "application/json", 200 if ok else 503, {"Cache-Control": "no-store"})
             return
+        if path == "/api/doctrines":
+            ships = {}
+            for f in list(active.values()) + list(ended):
+                for aid, sh in (f.get("att_allyships") or {}).items():
+                    for sid, n in (sh or {}).items():
+                        ships.setdefault(aid, {}).setdefault(sid, 0)
+                        ships[aid][sid] += n
+            out = [{"alliance": aid, "ships": [{"id": sid, "n": n} for sid, n in sorted(v.items(), key=lambda x: -x[1])[:8]]} for aid, v in ships.items()]
+            self.send(json.dumps(out, ensure_ascii=False).encode(), "application/json", 200, {"Cache-Control": "public, max-age=30"})
+            return
+        if path == "/api/trends":
+            agg = {}
+            for f in ended:
+                for aid in (f.get("attacker_alliances") or set()):
+                    agg.setdefault(aid, {"kills": 0, "isk": 0})
+                    agg[aid]["kills"] += 1
+                    agg[aid]["isk"] += f.get("isk", 0)
+            out = [{"alliance": aid, **v} for aid, v in sorted(agg.items(), key=lambda x: -x[1]["kills"])[:20]]
+            self.send(json.dumps(out, ensure_ascii=False).encode(), "application/json", 200, {"Cache-Control": "public, max-age=60"})
+            return
+        if path == "/api/help":
+            self.send(json.dumps({"endpoints": ["/api/fights", "/api/status", "/api/news", "/api/stats", "/api/map", "/api/doctrines", "/api/trends", "/api/health", "/api/help"]}).encode(), "application/json", 200)
+            return
         if path == "/api/health":
             payload = health_detail()
             payload["sso"] = SSO_ENABLED
@@ -2689,7 +3058,7 @@ class Web(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     load_state()
     load_full_access()
-    targets = [load_map, follow, analyze, market_loop]
+    targets = [load_map, load_ship_roles, follow, analyze, market_loop]
     if DOTLAN_ENABLED:
         targets.append(enrich_loop)
     for target in targets:

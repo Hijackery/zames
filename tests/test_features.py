@@ -131,6 +131,64 @@ class BattleSidesTests(Base):
         bravo = next(s for s in sides2 if s["name"] == "Bravo")
         self.assertEqual(bravo["pilots_lost"][0]["name"], "7")
 
+    def test_w2_fixtures_unique_pairs_destroyed_participants(self):
+        k1 = full_kill(1, 1, 10, {2: [11]}, v_corp=500, att_corps={2: {600}})
+        k1["victim"] = 9
+        k1["att_pilots"] = {2: [{"id": 7, "corp": 600, "ship": 11}]}
+        k1["isk"] = 100
+        k2 = full_kill(2, 1, 10, {2: [11]}, v_corp=500, att_corps={2: {600}})
+        k2["victim"] = 9
+        k2["att_pilots"] = {2: [{"id": 7, "corp": 600, "ship": 11}]}
+        k2["isk"] = 50
+        # capsule on victim
+        k2["vship"] = 670
+        app.pilot_names[9] = "Pilot Nine"
+        sides = app.battle_sides([k1, k2])
+        alpha = next(s for s in sides if s["name"] == "Alpha")
+        bravo = next(s for s in sides if s["name"] == "Bravo")
+        # unique attacker pair counted once
+        self.assertEqual(bravo["used_total"], 1)
+        self.assertEqual(bravo["ships_used"][0]["n"], 1)
+        # destroyed ISK attributed to attacker side
+        self.assertEqual(bravo["isk_destroyed"], 150)
+        # participants include lost + used
+        self.assertEqual(alpha["ships_in_battle"], 2 + 0)
+        # pilots list contains lost pilot
+        self.assertTrue(any(p["id"] == 9 and p["lost"] for p in alpha["pilots"]))
+
+    def test_battle_sides_keeps_damage_and_damage_taken(self):
+        k = full_kill(1, 1, 10, {2: [11]}, v_corp=500, att_corps={2: {600}})
+        k["victim"] = 9
+        k["victim_damage_taken"] = 2400
+        k["att_pilots"] = {2: [{"id": 7, "corp": 600, "ship": 11, "damage": 900, "weapon": 100}]}
+        app.pilot_names.update({9: "Victim Nine", 7: "Pilot Seven"})
+        app.names.update({2: "Bravo", 500: "Victim Corp", 600: "Att Corp"})
+        old_tn = dict(app.type_names)
+        app.type_names[100] = "Blaster"
+        self.addCleanup(lambda: (app.type_names.clear(), app.type_names.update(old_tn)))
+        sides = app.battle_sides([k])
+        alpha = next(s for s in sides if s["name"] == "Alpha")
+        bravo = next(s for s in sides if s["name"] == "Bravo")
+        self.assertEqual(alpha["pilots_lost"][0]["damage"], 0)
+        self.assertEqual(alpha["pilots_lost"][0]["damage_taken"], 2400)
+        self.assertEqual(bravo["pilots_attacked"][0]["damage"], 900)
+        self.assertEqual(bravo["pilots_attacked"][0]["weapon_name"], "Blaster")
+        merged = next(p for p in alpha["pilots"] if p["id"] == 9)
+        self.assertEqual(merged["damage_taken"], 2400)
+        self.assertTrue(merged["lost"])
+
+    def test_battle_sides_merges_lost_pilot_dealt_damage(self):
+        k = full_kill(1, 1, 10, {1: [11]}, v_corp=500)
+        k["victim"] = 9
+        k["att_pilots"] = {1: [{"id": 9, "corp": 500, "ship": 10, "damage": 700}]}
+        app.pilot_names[9] = "Pilot Nine"
+        sides = app.battle_sides([k])
+        alpha = next(s for s in sides if s["name"] == "Alpha")
+        self.assertEqual(len([p for p in alpha["pilots"] if p["id"] == 9]), 1)
+        row = next(p for p in alpha["pilots"] if p["id"] == 9)
+        self.assertEqual(row["damage"], 700)
+        self.assertTrue(row["lost"])
+
     def test_battle_sides_uses_current_fight_evidence_not_global_affinity(self):
         kills = [full_kill(1, 1, 10, {2: [11]}, v_corp=500, att_corps={2: {600}})]
         app.co_attack[(1, 2)] = 999
@@ -260,6 +318,37 @@ class PersistenceTests(Base):
         self.assertTrue(app.load_state())
         self.assertEqual(app.names[1], "Alpha")
         self.assertEqual(app.status["seq"], 10)
+
+    def test_state_roundtrip_preserves_battle_report_details(self):
+        k = full_kill(1, 1, 10, {2: [11]}, v_corp=500, att_corps={2: {600}})
+        k["victim"] = 9
+        k["final_blow"] = 7
+        k["victim_damage_taken"] = 2400
+        k["victim_items"] = [{"type_id": 519, "flag": 19, "destroyed": 1, "dropped": 0}]
+        k["att_pilots"] = {2: [{"id": 7, "corp": 600, "ship": 11, "damage": 900, "weapon": 100}]}
+        app.names.update({2: "Bravo", 7: "Pilot Seven", 9: "Victim Nine",
+                          500: "Victim Corp", 600: "Att Corp"})
+        app.pilot_names.update({7: "Pilot Seven", 9: "Victim Nine"})
+        app.recent = {1: {1: k}}
+        payload = app.state_payload()
+        app.recent, app.ended = {}, []
+        app.names, app.pilot_names = {}, {}
+        self.assertTrue(app._apply_state(payload))
+        loaded = app.recent[1][1]
+        self.assertEqual(loaded["final_blow"], 7)
+        self.assertEqual(loaded["victim_damage_taken"], 2400)
+        self.assertEqual(loaded["victim_items"][0]["type_id"], 519)
+        self.assertEqual(loaded["att_pilots"][2][0]["damage"], 900)
+        self.assertEqual(loaded["att_pilots"][2][0]["weapon"], 100)
+        self.assertEqual(app.pilot_names[9], "Victim Nine")
+        v = app.view({"system": 1, "kills": {1: loaded}, "ended": 1_800_000_100.0})
+        row = v["kill_list"][0]
+        self.assertEqual(row["final_blow"], "Pilot Seven")
+        self.assertEqual(row["final_blow_id"], 7)
+        self.assertEqual(row["damage_taken"], 2400)
+        self.assertEqual(row["items"][0]["type_id"], 519)
+        bravo = next(x for x in v["ships"]["battle_sides"] if x["name"] == "Bravo")
+        self.assertEqual(bravo["pilots_attacked"][0]["damage"], 900)
 
     def test_state_payload_bounds_recent_systems_and_kills(self):
         old_systems, old_kills, old_per = app.MAX_STATE_SYSTEMS, app.MAX_STATE_KILLS, app.MAX_KILLS_PER_SYSTEM
@@ -1248,6 +1337,157 @@ class StaticUiContractTests(unittest.TestCase):
         index_all = html + "\n" + js + "\n" + css
         self.assertNotIn('style="', index_all)
         self.assertNotIn("'unsafe-inline'", (root / "app.py").read_text(encoding="utf-8"))
+
+
+class UC3HYFixtureTests(Base):
+    def test_uc3hy_duration_and_unique_ships(self):
+        app.systems[1] = {"name": "UC3H-Y", "sec": -0.3, "region": "Pure Blind"}
+        app.names.update({1: "Alpha", 2: "Bravo", 10: "Rifter", 11: "Capsule"})
+        base = 1_800_000_000.0
+        k1 = full_kill(1, 1, 10, {2: [10]}, isk=1000, system=1, ts=base)
+        k2 = full_kill(2, 1, 11, {2: [10]}, isk=500, system=1, ts=base + 15 * 60)
+        k1["v_ally"] = 1
+        k2["v_ally"] = 1
+        k1["victim"] = 9
+        k2["victim"] = 9
+        k1["att_pilots"] = {2: [{"id": 7, "corp": 600, "ship": 10}]}
+        k2["att_pilots"] = {2: [{"id": 7, "corp": 600, "ship": 10}]}
+        f = {"system": 1, "kills": {1: k1, 2: k2}, "ended": base + 15 * 60}
+        v = app.view(f)
+        self.assertEqual(v["minutes"], 15)
+        sides = v["ships"]["battle_sides"]
+        self.assertGreaterEqual(len(sides), 2)
+        pilots = [p for s in sides for p in s.get("pilots", [])]
+        self.assertTrue(pilots)
+
+
+class BattleReportRolesForecastTests(Base):
+    def setUp(self):
+        super().setUp()
+        self._roles = dict(app.ship_groups)
+        self._tnames = dict(app.type_names)
+        self._nb = {k: set(v) for k, v in app.neighbors.items()}
+
+        def restore():
+            app.ship_groups.clear()
+            app.ship_groups.update(self._roles)
+            app.type_names.clear()
+            app.type_names.update(self._tnames)
+            app.neighbors.clear()
+            app.neighbors.update(self._nb)
+        self.addCleanup(restore)
+
+    def test_role_for_group_uses_sde_groups(self):
+        self.assertEqual(app.role_for_group("Logistics"), "Логистика")
+        self.assertEqual(app.role_for_group("Titan"), "Капиталы")
+        self.assertEqual(app.role_for_group("Force Auxiliary"), "Капиталы")
+        self.assertEqual(app.role_for_group("Interdictor"), "Интердикторы")
+        self.assertEqual(app.role_for_group("Heavy Interdiction Cruiser"), "Интердикторы")
+        self.assertEqual(app.role_for_group("Electronic Attack Ship"), "EWAR")
+        self.assertEqual(app.role_for_group("Command Destroyer"), "Бустеры")
+        self.assertEqual(app.role_for_group("Interceptor"), "Такл")
+        self.assertEqual(app.role_for_group("Frigate"), "Прочее")
+        self.assertEqual(app.role_for_group(None), "Прочее")
+
+    def test_ship_roles_in_sides_and_kill_list(self):
+        app.ship_groups.update({10: "Logistics", 11: "Titan"})
+        app.type_names.update({100: "Heavy Missile Launcher II", 519: "Gyrostabilizer II"})
+        app.pilot_names[9] = "Victim Nine"
+        app.pilot_names[7] = "Blower Seven"
+        k = full_kill(1, 1, 10, {2: [11]}, ts=1_800_000_000.0)
+        k["victim"] = 9
+        k["final_blow"] = 7
+        k["victim_items"] = [{"type_id": 519, "flag": 19, "destroyed": 1, "dropped": 0}]
+        k["att_pilots"] = {2: [{"id": 7, "corp": 600, "ship": 11, "damage": 500, "weapon": 100}]}
+        v = app.view({"system": 1, "kills": {1: k}, "ended": 1_800_000_060.0})
+        row = v["kill_list"][0]
+        self.assertEqual(row["role"], "Логистика")
+        self.assertEqual(row["items"][0]["name"], "Gyrostabilizer II")
+        self.assertEqual(row["pilot_id"], 9)
+        self.assertEqual(row["pilot"], "Victim Nine")
+        self.assertEqual(row["final_blow"], "Blower Seven")
+        self.assertEqual(row["final_blow_id"], 7)
+        sides = v["ships"]["battle_sides"]
+        bravo = next(s for s in sides if s["name"] == "Bravo")
+        self.assertEqual(bravo["ships_used"][0]["role"], "Капиталы")
+        attacked = bravo["pilots_attacked"][0]
+        self.assertEqual(attacked["role"], "Капиталы")
+        self.assertEqual(attacked["weapon_name"], "Heavy Missile Launcher II")
+        alpha = next(s for s in sides if s["name"] == "Alpha")
+        self.assertEqual(alpha["ships_lost"][0]["role"], "Логистика")
+        self.assertEqual(alpha["pilots_lost"][0]["role"], "Логистика")
+
+    def test_old_kill_without_new_fields(self):
+        k = full_kill(5, 1, 10, {2: [11]}, ts=1_800_000_000.0)
+        v = app.view({"system": 1, "kills": {5: k}, "ended": 1_800_000_100.0})
+        row = v["kill_list"][0]
+        self.assertEqual(row["final_blow"], "—")
+        self.assertIsNone(row["role"])
+        self.assertIsNone(row["pilot_id"])
+        self.assertIn("level", v["forecast"])
+
+    def test_forecast_levels_and_factors(self):
+        now = 1_800_000_000.0
+        app.active = {1: {"system": 1, "kills": {}}}
+        fc = app.battle_forecast(1, [], now)
+        self.assertEqual(fc["level"], "high")
+        self.assertEqual(fc["label"], "высокий")
+        keys = {f["key"]: f for f in fc["factors"]}
+        self.assertEqual(keys["active"]["value"], "да")
+        self.assertTrue(keys["active"]["on"])
+        self.assertEqual(app.battle_forecast(2, [], now)["level"], "low")
+        self.assertEqual({f["key"]: f for f in app.battle_forecast(2, [], now)["factors"]}["neighbors"]["value"],
+                         "нет данных SDE")
+        app.active = {}
+        app.recent = {1: {i: full_kill(i, 1, 10, {2: [11]}, ts=now - 60 * i) for i in range(1, 4)}}
+        fc2 = app.battle_forecast(1, [], now)
+        self.assertEqual(fc2["level"], "medium")
+        self.assertEqual({f["key"]: f for f in fc2["factors"]}["kills30"]["value"], "3")
+
+    def test_forecast_neighbors_and_capitals(self):
+        now = 1_800_000_000.0
+        app.recent = {}
+        app.neighbors = {1: {2}}
+        app.recent = {2: {i: full_kill(i, 2, 11, {3: [12]}, ts=now - 60 * i) for i in range(1, 5)}}
+        fc = app.battle_forecast(1, [], now)
+        self.assertEqual(fc["neighbors"], 1)
+        nf = {f["key"]: f for f in fc["factors"]}["neighbors"]
+        self.assertEqual(nf["value"], "4")
+        self.assertTrue(nf["on"])
+        capk = full_kill(9, 2, 11, {3: [671]}, ts=now - 60)
+        cf = {f["key"]: f for f in app.battle_forecast(1, [capk], now)["factors"]}["capitals"]
+        self.assertEqual(cf["value"], "1")
+        self.assertTrue(cf["on"])
+
+    def test_view_exposes_forecast(self):
+        now = 1_800_000_000.0
+        app.recent = {}
+        app.active = {1: {"system": 1, "kills": {1: full_kill(1, 1, 10, {2: [11]}, ts=now - 60)}}}
+        v = app.view({"system": 1, "kills": app.active[1]["kills"], "ended": now})
+        self.assertEqual(v["forecast"]["level"], "high")
+        self.assertTrue(v["forecast"]["factors"])
+        self.assertEqual(v["forecast"]["at"], int(now))
+
+
+class BattleReportStaticContractTests(unittest.TestCase):
+    def test_replay_links_roles_forecast_contract(self):
+        root = Path(__file__).resolve().parent.parent
+        js = (root / "app.js").read_text(encoding="utf-8")
+        css = (root / "app.css").read_text(encoding="utf-8")
+        app_py = (root / "app.py").read_text(encoding="utf-8")
+        for needle in ("Запустить повтор", "data-br-replay", "brKillRow", "brCharLink",
+                       "final_blow_id", "pilot_id", "brForecastCheck", "brForecastSave",
+                       "buildForecastHtml", "Проверка точности", "roleOf(sh.name,sh.role)",
+                       "roleOf(k.ship_name,k.role)", 'role="tab"', "aria-selected"):
+            self.assertIn(needle, js)
+        for needle in (".br-replay-bar", ".br-factors", ".br-forecast-hist", ".br-final-blow",
+                       ".br-card", ".br-pilot-row", ".br-chip", ".br-trow", ".br-empty",
+                       '.br-tab[aria-selected="true"]'):
+            self.assertIn(needle, css)
+        for needle in ("ROLE_GROUPS", "def role_for_group", "def ship_role",
+                       "def battle_forecast", "def load_ship_roles", "sde.roles_loaded"):
+            self.assertIn(needle, app_py)
+        self.assertNotIn('style="', js)
 
 
 if __name__ == "__main__":

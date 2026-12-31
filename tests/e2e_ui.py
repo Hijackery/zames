@@ -30,6 +30,11 @@ def side(name, alliances, used, lost, isk, corps):
         "used_total": sum(x["n"] for x in used),
         "ships_lost": lost,
         "ships_used": used,
+        "ships_in_battle": sum(x["n"] for x in used),
+        "isk_destroyed": isk // 2,
+        "pilots_lost": [],
+        "pilots_attacked": [],
+        "pilots": [],
     }
 
 
@@ -55,12 +60,36 @@ def fixture():
         side("Delta", [(4, "Delta")], [{"id": 12, "name": "Ishtar", "n": 2}],
              [{"id": 12, "name": "Ishtar", "n": 1}], 300000000, [(700, "Corp Delta")]),
     ]
+    pilot_lost = {"id": 101, "name": "Pilot Lost", "corp_id": 500, "corp_name": "Corp Alpha",
+                  "ship_id": 10, "ship_name": "Rifter", "kill_id": 9001, "isk": 600000,
+                  "damage": 0, "damage_taken": 900, "role": "Прочее", "lost": True}
+    pilot_attacker = {"id": 201, "name": "Pilot Attacker", "corp_id": 600, "corp_name": "Corp Bravo",
+                      "ship_id": 11, "ship_name": "Muninn", "damage": 1200,
+                      "weapon": 100, "weapon_name": "Blaster", "role": "Прочее", "lost": False}
+    sides[0]["pilots_lost"] = [pilot_lost]
+    sides[0]["pilots"] = [pilot_lost]
+    sides[1]["pilots_lost"] = []
+    sides[1]["pilots_attacked"] = [pilot_attacker]
+    sides[1]["pilots"] = [pilot_attacker]
     fight = {
         "system_id": 30000142, "name": "Jita", "sec": 0.9, "region": "The Forge",
         "kills": 4, "pilots": 30, "isk": 2300000000,
         "bars": [0] * 10 + [1, 1, 2], "minutes": 12, "trend": 2,
         "alliances": [{"id": 1, "name": "Alpha"}, {"id": 2, "name": "Bravo"}, {"id": 3, "name": "Charlie"}],
         "dark": False, "ships": ships(sides),
+        "kill_list": [
+            {"ts": 1800000000, "pilot": "Pilot Lost", "pilot_id": 101,
+             "ship_id": 10, "ship_name": "Rifter", "role": "Прочее",
+             "isk": 120000000, "id": 9001, "final_blow": "Pilot Attacker",
+             "final_blow_id": 201, "damage_taken": 900, "n_attackers": 3,
+             "items": [{"type_id": 519, "name": "Gyrostabilizer II",
+                        "flag": 19, "destroyed": 1, "dropped": 0}]},
+            {"ts": 1800000060, "pilot": "Pilot Two", "pilot_id": 102,
+             "ship_id": 11, "ship_name": "Muninn", "role": "Прочее",
+             "isk": 250000000, "id": 9002, "final_blow": "Pilot Attacker",
+             "final_blow_id": 201, "damage_taken": 1200, "n_attackers": 4,
+             "items": []},
+        ],
     }
     darkfight = dict(fight, system_id=30004444, name="Perimeter", sec=0.5, region="The Forge",
                      dark=True, alliances=[{"id": 99004804, "name": "DarkSide."}],
@@ -212,6 +241,10 @@ def main():
             assert page.locator('[data-mode-link="main"]').inner_text() == "New Eden"
             assert page.locator('[data-mode-link="wormhole"]').inner_text() == "Wormholes"
             page.locator("#helpBtn").click()
+            assert page.locator("#helpBox .help-card").count() >= 6
+            assert page.locator("#helpBox .help-changelog").get_attribute("open") is None
+            assert page.locator("#helpBox .help-changelog summary").text_content() == "История версий"
+            assert page.locator("#helpBox .help-version").text_content().startswith("Версия")
             page.locator("#tourStart").click()
             count = int(page.locator("#tourCount").inner_text().split()[-1])
             assert count >= 6
@@ -275,6 +308,25 @@ def main():
                 page.wait_for_timeout(50)
             assert popup.title().startswith('Battle report')
             assert 'br=1' in popup.url
+            popup.wait_for_selector('.br-team')
+            assert popup.locator('.br-team-name a[href*="zkillboard.com/alliance/"]').count() >= 1
+            assert popup.locator('.br-pilot-name[href*="zkillboard.com/character/"]').count() >= 1
+            assert popup.locator('.br-pilot-ship-name[href*="zkillboard.com/ship/"]').count() >= 1
+            assert popup.locator('.br-corp-row-name[href*="zkillboard.com/corporation/"]').count() >= 1
+            assert popup.locator('.br-pilot-row .br-logo-wrap[href*="zkillboard.com/corporation/"]').count() >= 1
+            popup.locator('[data-br-export-toggle]').click()
+            assert popup.locator('[data-br-export-png]').is_visible()
+            assert popup.locator('[data-br-export-jpeg]').is_visible()
+            with popup.expect_download() as dl_info:
+                popup.locator('[data-br-export-png]').click()
+            dl = dl_info.value
+            assert dl.suggested_filename.endswith('.png')
+            assert Path(dl.path()).read_bytes()[:8] == b'\x89PNG\r\n\x1a\n'
+            with popup.expect_download() as dl_info:
+                popup.locator('[data-br-export-jpeg]').click()
+            dl = dl_info.value
+            assert dl.suggested_filename.endswith('.jpg')
+            assert Path(dl.path()).read_bytes()[:3] == b'\xff\xd8\xff'
             popup.close()
             card.locator('[data-br-tab="losses"]').click()
             assert "потеряно" in card.inner_text()
@@ -402,6 +454,19 @@ def main():
             page.goto(base + "?s=30000142&share=1", wait_until="networkidle")
             page.wait_for_selector("#list .card.is-open")
             assert "30000142" in page.evaluate("shareUrl(30000142)") and "share=1" in page.evaluate("shareUrl(30000142)")
+
+            whpage = ctx.new_page()
+            setup_routes(whpage)
+            whpage.goto(base + "wormhole", wait_until="networkidle")
+            whpage.wait_for_selector("#whSearchPanel:not([hidden])")
+            whpage.locator("#whSearch").fill("J100001")
+            assert whpage.locator("#whSuggest .sug-item").count() >= 1
+            whpage.locator("#whSearch").press("Enter")
+            whpage.wait_for_timeout(120)
+            assert whpage.evaluate("selected") == 30000001
+            assert whpage.evaluate("flashId") == 30000001
+            assert whpage.locator("#whTimeline").is_visible()
+            whpage.close()
 
             assert not errors, errors
             ctx.close()
