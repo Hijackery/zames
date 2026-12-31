@@ -1,5 +1,5 @@
 """Замес: веб-страница о крупных боях в EVE Online. Только stdlib."""
-import atexit, base64, gzip, hashlib, html as html_lib, ipaddress, json, math, os, re, secrets, signal, threading, time, urllib.error, urllib.request, xml.etree.ElementTree as ET
+import atexit, base64, gzip, hashlib, html as html_lib, ipaddress, json, math, os, re, secrets, signal, sys, threading, time, urllib.error, urllib.request, xml.etree.ElementTree as ET
 from collections import Counter
 from datetime import datetime, timezone
 from http.cookies import SimpleCookie
@@ -26,6 +26,8 @@ CAMP_MAX = int(os.getenv("CAMP_MAX", GANG_MAX))
 CAMP_HOT_KILLS = max(CAMP_MIN_KILLS, int(os.getenv("CAMP_HOT_KILLS", 4)))
 CAMP_HOT_PILOTS = max(CAMP_MIN_COMMON, int(os.getenv("CAMP_HOT_PILOTS", 6)))
 STATS_HOURS = max(1, int(os.getenv("STATS_HOURS", 6)))
+STATS_PERIODS = (6, 24, 168)
+STATS_KEEP_HOURS = 168
 EVE_STATUS_SUMMARY = "https://status.eveonline.com/api/v2/summary.json"
 EVE_STATUS_PAGE = "https://status.eveonline.com/"
 STATUS_TTL = int(os.getenv("EVE_STATUS_TTL", 60))
@@ -99,6 +101,15 @@ EVE_CLIENT_ID = os.getenv("EVE_CLIENT_ID", "").strip()
 EVE_CLIENT_SECRET = os.getenv("EVE_CLIENT_SECRET", "").strip()
 EVE_REDIRECT_URI = os.getenv("EVE_REDIRECT_URI", "").strip()
 PUBLIC_URL = os.getenv("PUBLIC_URL", "").strip().rstrip("/")
+APP_VERSION = "2.0"
+APP_CHANGELOG = [
+    {"version": "2.0", "title": "Сохранённые отчёты, периоды статистики и настройки",
+     "items": ["Сохраняемые ссылки на Battle report (/r/<id>)", "Статистика за 6 ч, 24 ч и 7 дней",
+               "Панель настроек уведомлений и отображения", "PWA-кэш и офлайн-оболочка",
+               "Вебхуки для алертов о новых боях"]},
+    {"version": "1.9", "title": "Поиск, Battle report и экспорт",
+     "items": ["Подсветка найденной системы", "Кликабельные участники отчёта", "Экспорт PNG и JPEG"]},
+]
 SSO_ENABLED = bool(EVE_CLIENT_ID and EVE_CLIENT_SECRET)
 SSO_SCOPES = "esi-location.read_location.v1 esi-location.read_ship_type.v1"
 SSO_FALLBACK = ("https://login.eveonline.com/v2/oauth/authorize",
@@ -107,6 +118,13 @@ DARKSIDE_PASSWORD = os.getenv("DARKSIDE_PASSWORD", "").strip()
 DARKSIDE_MAX_FAILS = max(1, int(os.getenv("DARKSIDE_MAX_FAILS", 5)))
 DARKSIDE_FAIL_WINDOW = max(30, int(os.getenv("DARKSIDE_FAIL_WINDOW", 300)))
 MAX_BODY = max(1024, int(os.getenv("MAX_BODY", 64 * 1024)))
+MAX_REPORT_BODY = max(4096, int(os.getenv("MAX_REPORT_BODY", 1024 * 1024)))
+REPORT_TTL = max(3600, int(os.getenv("REPORT_TTL", 30 * 86400)))
+REPORT_MAX = max(10, int(os.getenv("REPORT_MAX", 500)))
+ALERT_WEBHOOK_URL = os.getenv("ALERT_WEBHOOK_URL", "").strip()
+ALERT_SYSTEMS = {int(x) for x in os.getenv("ALERT_SYSTEMS", "").split(",") if x.strip().isdigit()}
+REPORTS_FILE = os.path.join(os.path.dirname(STATE_FILE) or ".", "reports.json")
+STATS_FILE = os.path.join(os.path.dirname(STATE_FILE) or ".", "stats_history.json")
 sso_meta = {"urls": None, "ts": 0}
 sessions, auth_states = {}, {}
 types_cache = {}
@@ -132,6 +150,9 @@ alliance_profiles = {}
 co_attack, hostility = Counter(), Counter()
 state_dirty = threading.Event()
 save_lock = threading.Lock()
+stats_hourly = {}
+reports_cache = None
+_alert_sent = {}
 rate_buckets, rate_lock = {}, threading.Lock()
 _rate_last_save = 0.0
 try:
@@ -764,6 +785,268 @@ def _write_atomic(path, data, mode=0o600):
             pass
 
 
+def _hour_bucket(ts):
+    try:
+        return int(float(ts) // 3600)
+    except Exception:
+        return int(time.time() // 3600)
+
+
+def _hourly_record(k):
+    if not isinstance(k, dict):
+        return
+    hour = _hour_bucket(k.get("ts", time.time()))
+    sid = str(k.get("system") or k.get("system_id") or 0)
+    if sid == "0":
+        return
+    bucket = stats_hourly.setdefault(str(hour), {})
+    row = bucket.setdefault(sid, {"n": 0, "a": {}})
+    row["n"] = int(row.get("n", 0)) + 1
+    for aid in (k.get("alliances") or ()):
+        key = str(aid)
+        row.setdefault("a", {})[key] = int(row.get("a", {}).get(key, 0)) + 1
+    cutoff = int(time.time() // 3600) - STATS_KEEP_HOURS - 1
+    for h in list(stats_hourly):
+        try:
+            if int(h) < cutoff:
+                stats_hourly.pop(h, None)
+        except Exception:
+            stats_hourly.pop(h, None)
+
+
+def _merge_recent_hourly():
+    buckets = {}
+    with lock:
+        for sid, items in recent.items():
+            for k in items.values():
+                hour = _hour_bucket(k.get("ts", time.time()))
+                bucket = buckets.setdefault(str(hour), {})
+                row = bucket.setdefault(str(sid), {"n": 0, "a": {}})
+                row["n"] += 1
+                for aid in (k.get("alliances") or ()):
+                    key = str(aid)
+                    row["a"][key] = row["a"].get(key, 0) + 1
+        for hour, bucket in buckets.items():
+            if hour not in stats_hourly:
+                stats_hourly[hour] = bucket
+
+
+def load_stats_history():
+    try:
+        with open(STATS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return
+    except Exception as e:
+        log_json("warn", "stats.load_failed", error=type(e).__name__)
+        return
+    raw = data.get("hours") if isinstance(data, dict) else None
+    if not isinstance(raw, dict):
+        return
+    cleaned = {}
+    for h, bucket in raw.items():
+        try:
+            hi = int(h)
+        except Exception:
+            continue
+        if not isinstance(bucket, dict):
+            continue
+        rows = {}
+        for sid, row in bucket.items():
+            if not isinstance(row, dict):
+                continue
+            n = row.get("n")
+            if not isinstance(n, int) or isinstance(n, bool) or n <= 0:
+                continue
+            allies = {}
+            if isinstance(row.get("a"), dict):
+                for aid, cnt in row["a"].items():
+                    if isinstance(cnt, int) and not isinstance(cnt, bool) and cnt > 0:
+                        allies[str(aid)] = cnt
+            rows[str(sid)] = {"n": n, "a": allies}
+        if rows:
+            cleaned[str(hi)] = rows
+    stats_hourly.clear()
+    stats_hourly.update(cleaned)
+
+
+def save_stats_history():
+    try:
+        cutoff = int(time.time() // 3600) - STATS_KEEP_HOURS - 1
+        payload = {"version": 1, "saved": time.time(),
+                   "hours": {h: b for h, b in stats_hourly.items() if int(h) >= cutoff}}
+        _write_atomic(STATS_FILE, json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode())
+    except Exception as e:
+        log_json("warn", "stats.save_failed", error=type(e).__name__)
+
+
+def _reports_load():
+    global reports_cache
+    if reports_cache is not None:
+        return reports_cache
+    data = {}
+    try:
+        with open(REPORTS_FILE, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+        if isinstance(raw, dict) and isinstance(raw.get("reports"), dict):
+            data = raw["reports"]
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        log_json("warn", "reports.load_failed", error=type(e).__name__)
+    reports_cache = data
+    return reports_cache
+
+
+def _reports_save():
+    payload = {"version": 1, "saved": time.time(), "reports": reports_cache or {}}
+    _write_atomic(REPORTS_FILE, json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode())
+
+
+def _sanitize_report(v, depth=0):
+    if depth > 12:
+        return None
+    if v is None or isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return v if math.isfinite(v) else None
+    if isinstance(v, str):
+        text = "".join(ch for ch in v if ord(ch) >= 32 or ch in "\n\t")[:512]
+        return text.replace("<", "‹").replace(">", "›")
+    if isinstance(v, list):
+        return [_sanitize_report(x, depth + 1) for x in v[:5000]]
+    if isinstance(v, dict):
+        out = {}
+        for i, (k, val) in enumerate(v.items()):
+            if i >= 500:
+                break
+            key = str(k)[:80].replace("<", "‹").replace(">", "›")
+            out[key] = _sanitize_report(val, depth + 1)
+        return out
+    return None
+
+
+def save_report(event, kind="f", now=None):
+    now = time.time() if now is None else now
+    if not isinstance(event, dict):
+        return None
+    try:
+        sid = int(event.get("system_id") or 0)
+    except Exception:
+        sid = 0
+    if not valid_id(sid):
+        return None
+    if kind not in ("f", "g", "c"):
+        kind = "f"
+    event = _sanitize_report(event)
+    if not isinstance(event, dict):
+        return None
+    event["system_id"] = sid
+    encoded = json.dumps(event, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(encoded) > MAX_REPORT_BODY:
+        return None
+    rid = secrets.token_hex(8)
+    with lock:
+        reports = _reports_load()
+        for key in list(reports):
+            rec = reports.get(key)
+            if not isinstance(rec, dict) or now - float(rec.get("created") or 0) > REPORT_TTL:
+                reports.pop(key, None)
+        while len(reports) >= REPORT_MAX:
+            oldest = min(reports, key=lambda k: float((reports[k] or {}).get("created") or 0))
+            reports.pop(oldest, None)
+        reports[rid] = {"id": rid, "created": now, "system_id": sid, "kind": kind, "event": event}
+        _reports_save()
+    return rid
+
+
+def get_report(rid, now=None):
+    now = time.time() if now is None else now
+    if not isinstance(rid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{6,32}", rid):
+        return None
+    with lock:
+        reports = _reports_load()
+        rec = reports.get(rid)
+        if not isinstance(rec, dict):
+            return None
+        if now - float(rec.get("created") or 0) > REPORT_TTL:
+            reports.pop(rid, None)
+            try:
+                _reports_save()
+            except Exception:
+                pass
+            return None
+        return rec
+
+
+def meta_payload():
+    return {"version": APP_VERSION, "changelog": APP_CHANGELOG,
+            "stats_periods": list(STATS_PERIODS), "stats_default_hours": STATS_HOURS,
+            "report_max": REPORT_MAX, "report_ttl_days": REPORT_TTL // 86400,
+            "alerts_configured": bool(ALERT_WEBHOOK_URL),
+            "alert_systems": sorted(ALERT_SYSTEMS),
+            "endpoints": ["/api/fights", "/api/status", "/api/news", "/api/stats", "/api/map",
+                          "/api/doctrines", "/api/trends", "/api/health", "/api/help", "/api/meta",
+                          "/api/reports"]}
+
+
+def _webhook_send(url, payload):
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    req = urllib.request.Request(url, data=raw, headers={"User-Agent": UA, "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=8) as r:
+        r.read(1024)
+
+
+def alert_new_fights(now=None):
+    if not ALERT_WEBHOOK_URL:
+        return 0
+    now = time.time() if now is None else now
+    with lock:
+        current = {}
+        for sid, f in active.items():
+            if ALERT_SYSTEMS and sid not in ALERT_SYSTEMS:
+                continue
+            if not f.get("kills"):
+                continue
+            current[sid] = f
+        new_ids = [sid for sid in current if sid not in _alert_sent]
+        if not new_ids:
+            return 0
+        for sid in list(_alert_sent):
+            if sid not in active:
+                _alert_sent.pop(sid, None)
+        events = []
+        for sid in sorted(new_ids, key=lambda s: -len((current[s].get("kills") or {}))):
+            f = current[sid]
+            kills = list((f.get("kills") or {}).values())
+            pilots = set().union(*(k.get("pilots") or set() for k in kills)) if kills else set()
+            isk = sum(float(k.get("isk") or 0) for k in kills)
+            s = systems.get(sid) or {}
+            name = s.get("name") or names.get(sid) or str(sid)
+            events.append({"system_id": sid, "system": name,
+                           "region": s.get("region", ""), "kills": len(kills),
+                           "pilots": len(pilots), "isk": isk})
+        for ev in events[:5]:
+            text = (f"Новый бой: {ev['system']} ({ev['region'] or '—'}) · "
+                    f"{ev['kills']} потерь · {ev['pilots']} пилотов · {int(ev['isk'])} ISK")
+            try:
+                _webhook_send(ALERT_WEBHOOK_URL, {"content": text, "text": text, "event": ev})
+                _alert_sent[ev["system_id"]] = now
+            except Exception as e:
+                log_json("warn", "alerts.webhook_failed", error=type(e).__name__)
+                break
+    return len(events)
+
+
+def alert_loop():
+    while True:
+        try:
+            alert_new_fights()
+        except Exception as e:
+            log_json("warn", "alerts.loop_failed", error=type(e).__name__)
+        time.sleep(10)
+
+
 def _pw_fingerprint(cid):
     if not DARKSIDE_PASSWORD or not cid:
         return ""
@@ -1214,6 +1497,7 @@ def load_state():
                 if path == STATE_FILE:
                     _state_baseline = _build_baseline(data, gen, path)
                     _state_baseline["saves"] = min(applied, STATE_COMPACT_EVERY - 1)
+                    _merge_recent_hourly()
                     log_json("info", "state.loaded", path=path, systems=len(recent),
                              ended=len(ended), journal=applied)
                 else:
@@ -1348,6 +1632,7 @@ def add(k):
         if k["id"] in (active.get(k["system"], {}).get("kills") or {}) or k["id"] in (recent.get(k["system"], {}) or {}):
             return
         recent.setdefault(k["system"], {})[k["id"]] = k
+        _hourly_record(k)
         if k["system"] in active:
             active[k["system"]]["kills"][k["id"]] = k
         note_affinity(k)
@@ -1553,36 +1838,78 @@ def hour_activity(now=None):
             "hour": int(now // 3600)}
 
 
-def loss_stats(region="", ally="", now=None):
-    """Потери по часам за STATS_HOURS часов и топ-5 систем для региона/альянса."""
+def loss_stats(region="", ally="", now=None, hours=None):
+    """Потери по часам за выбранный период и топ-5 систем для региона/альянса."""
     now = time.time() if now is None else now
+    try:
+        period = int(hours) if hours is not None else STATS_HOURS
+    except Exception:
+        period = STATS_HOURS
+    if period not in STATS_PERIODS and period != STATS_HOURS:
+        period = STATS_HOURS
+    period = max(1, min(STATS_KEEP_HOURS, period))
     hour = 3600
     end = int(now // hour + 1) * hour
-    start = end - STATS_HOURS * hour
-    counts = [0] * STATS_HOURS
-    starts = [start + i * hour for i in range(STATS_HOURS)]
+    start = end - period * hour
+    counts = [0] * period
+    starts = [start + i * hour for i in range(period)]
     top = Counter()
     q = (ally or "").strip().casefold()
     region = (region or "").strip()
-    with lock:
-        rows = [(sid, k) for sid, w in recent.items() for k in w.values()
-                if start <= k.get("ts", 0) < end]
-    for sid, k in rows:
-        if region and (systems.get(sid) or {}).get("region", "") != region:
-            continue
-        if q:
-            ids = k.get("alliances") or ()
-            if not any(q in str(names.get(a, "")).casefold() for a in ids):
+    use_hourly = period > STATS_HOURS and bool(stats_hourly)
+    if not use_hourly:
+        with lock:
+            rows = [(sid, k) for sid, w in recent.items() for k in w.values()
+                    if start <= k.get("ts", 0) < end]
+        for sid, k in rows:
+            if region and (systems.get(sid) or {}).get("region", "") != region:
                 continue
-        idx = min(STATS_HOURS - 1, max(0, int((k.get("ts", 0) - start) // hour)))
-        counts[idx] += 1
-        top[sid] += 1
+            if q:
+                ids = k.get("alliances") or ()
+                if not any(q in str(names.get(a, "")).casefold() for a in ids):
+                    continue
+            idx = min(period - 1, max(0, int((k.get("ts", 0) - start) // hour)))
+            counts[idx] += 1
+            top[sid] += 1
+    else:
+        first_hour = int(start // hour)
+        for hi in range(period):
+            bucket = stats_hourly.get(str(first_hour + hi))
+            if not isinstance(bucket, dict):
+                continue
+            for sid_raw, row in bucket.items():
+                if not isinstance(row, dict):
+                    continue
+                try:
+                    sid = int(sid_raw)
+                except Exception:
+                    continue
+                n = row.get("n") if isinstance(row.get("n"), int) else 0
+                if n <= 0:
+                    continue
+                if region and (systems.get(sid) or {}).get("region", "") != region:
+                    continue
+                if q:
+                    matched = 0
+                    allies = row.get("a") if isinstance(row.get("a"), dict) else {}
+                    for aid_raw, cnt in allies.items():
+                        try:
+                            aid = int(aid_raw)
+                        except Exception:
+                            aid = 0
+                        if aid and q in str(names.get(aid, "")).casefold():
+                            matched += int(cnt) if isinstance(cnt, int) else 0
+                    n = matched
+                    if n <= 0:
+                        continue
+                counts[hi] += n
+                top[sid] += n
     top_systems = []
     for sid, n in top.most_common(5):
         s = systems.get(sid) or {}
         top_systems.append({"system_id": sid, "name": s.get("name", str(sid)),
                             "region": s.get("region", ""), "sec": s.get("sec"), "kills": n})
-    return {"hours": STATS_HOURS, "starts": starts, "counts": counts, "total": sum(counts),
+    return {"hours": period, "starts": starts, "counts": counts, "total": sum(counts),
             "top": top_systems, "region": region, "ally": ally or ""}
 
 
@@ -2758,13 +3085,13 @@ class Web(BaseHTTPRequestHandler):
                 self.send(b'{"error":"full access required"}', "application/json", 403,
                           {"Cache-Control": "no-store"})
                 return
-        if path in ("/", "/wormhole", "/wormhole/"):
+        if path in ("/", "/wormhole", "/wormhole/") or re.fullmatch(r"/r/[A-Za-z0-9_-]{6,32}/?", path):
             with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html"), "rb") as fh:
                 self.send(fh.read(), "text/html", 200, {"Cache-Control": "no-cache"})
             return
-        if path in ("/app.css", "/app.js", "/manifest.json", "/sw.js"):
+        if path in ("/app.css", "/app.js", "/manifest.json", "/sw.js", "/icon.svg"):
             name = path[1:]
-            ctype = "application/json" if name.endswith(".json") else "application/javascript" if name.endswith(".js") else "text/css"
+            ctype = "image/svg+xml" if name.endswith(".svg") else "application/json" if name.endswith(".json") else "application/javascript" if name.endswith(".js") else "text/css"
             self.send_static(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), ctype)
             return
         if path == "/favicon.ico":
@@ -2815,7 +3142,14 @@ class Web(BaseHTTPRequestHandler):
         if path == "/api/stats":
             region = qs.get("region", [""])[0][:80]
             ally = qs.get("ally", [""])[0][:60]
-            payload = loss_stats(region=region, ally=ally)
+            raw_hours = qs.get("hours", [""])[0]
+            try:
+                hours = int(raw_hours) if raw_hours else STATS_HOURS
+            except Exception:
+                hours = STATS_HOURS
+            if hours not in STATS_PERIODS:
+                hours = STATS_HOURS
+            payload = loss_stats(region=region, ally=ally, hours=hours)
             self.send(json.dumps(payload, ensure_ascii=False).encode(), "application/json", 200,
                       {"Cache-Control": "public, max-age=20"})
             return
@@ -2855,8 +3189,36 @@ class Web(BaseHTTPRequestHandler):
             out = [{"alliance": aid, **v} for aid, v in sorted(agg.items(), key=lambda x: -x[1]["kills"])[:20]]
             self.send(json.dumps(out, ensure_ascii=False).encode(), "application/json", 200, {"Cache-Control": "public, max-age=60"})
             return
+        if path == "/api/meta":
+            raw = json.dumps(meta_payload(), ensure_ascii=False).encode()
+            etag = '"' + hashlib.md5(raw).hexdigest()[:20] + '"'
+            headers = {"Cache-Control": "public, max-age=300", "ETag": etag}
+            if self.headers.get("If-None-Match") == etag:
+                self.send_response(304)
+                for k, v in headers.items():
+                    self.send_header(k, v)
+                self.security_headers()
+                self.end_headers()
+                return
+            self.send(raw, "application/json", 200, headers)
+            return
         if path == "/api/help":
-            self.send(json.dumps({"endpoints": ["/api/fights", "/api/status", "/api/news", "/api/stats", "/api/map", "/api/doctrines", "/api/trends", "/api/health", "/api/help"]}).encode(), "application/json", 200)
+            self.send(json.dumps({"version": APP_VERSION, "endpoints": meta_payload()["endpoints"]}).encode(), "application/json", 200)
+            return
+        if re.fullmatch(r"/api/reports/[A-Za-z0-9_-]{6,32}", path):
+            sess = self.current_session() or {}
+            if not sess:
+                self.send(b'{"error":"login required"}', "application/json", 401, {"Cache-Control": "no-store"})
+                return
+            if not sess.get("full"):
+                self.send(b'{"error":"full access required"}', "application/json", 403, {"Cache-Control": "no-store"})
+                return
+            rec = get_report(path.rsplit("/", 1)[-1])
+            if not rec:
+                self.send(b'{"error":"report not found"}', "application/json", 404, {"Cache-Control": "no-store"})
+                return
+            self.send(json.dumps({"report": rec}, ensure_ascii=False).encode(), "application/json", 200,
+                      {"Cache-Control": "no-store"})
             return
         if path == "/api/health":
             payload = health_detail()
@@ -2968,10 +3330,46 @@ class Web(BaseHTTPRequestHandler):
             body_len = int(self.headers.get("Content-Length", "0") or 0)
         except ValueError:
             body_len = 0
-        if body_len < 0 or body_len > MAX_BODY:
+        max_body = MAX_REPORT_BODY if path == "/api/reports" else MAX_BODY
+        if body_len < 0 or body_len > max_body:
             self.close_connection = True
             self.send(b'{"error":"payload too large"}', "application/json", 413,
                       {"Cache-Control": "no-store", "Connection": "close"})
+            return
+        if path == "/api/reports":
+            tok = self.cookie_token()
+            with lock:
+                sess = sessions.get(tok) if tok else None
+            if not sess:
+                self.send(b'{"error":"login required"}', "application/json", 401, {"Cache-Control": "no-store"})
+                return
+            if not sess.get("full"):
+                self.send(b'{"error":"full access required"}', "application/json", 403, {"Cache-Control": "no-store"})
+                return
+            supplied = self.headers.get("X-CSRF-Token") or ""
+            expected = sess.get("csrf", "")
+            if not supplied or not expected or not secrets.compare_digest(supplied, expected):
+                audit("reports.csrf_failed", ip=ip)
+                self.send(b'{"error":"csrf token mismatch"}', "application/json", 403, {"Cache-Control": "no-store"})
+                return
+            raw = self.rfile.read(body_len) if body_len > 0 else b""
+            try:
+                data = json.loads(raw.decode("utf-8") or "{}")
+            except Exception:
+                self.send(b'{"error":"invalid json"}', "application/json", 400, {"Cache-Control": "no-store"})
+                return
+            if not isinstance(data, dict):
+                self.send(b'{"error":"invalid payload"}', "application/json", 400, {"Cache-Control": "no-store"})
+                return
+            event = data.get("event") if isinstance(data.get("event"), dict) else data
+            kind = str(data.get("kind") or "f")[:1]
+            rid = save_report(event, kind)
+            if not rid:
+                self.send(b'{"error":"invalid report"}', "application/json", 400, {"Cache-Control": "no-store"})
+                return
+            base = PUBLIC_URL or ""
+            self.send(json.dumps({"id": rid, "url": f"{base}/r/{rid}", "expires_in": REPORT_TTL}).encode(),
+                      "application/json", 201, {"Cache-Control": "no-store"})
             return
         if path == "/auth/darksides":
             tok = self.cookie_token()
@@ -3056,11 +3454,21 @@ class Web(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    if "--version" in sys.argv:
+        print(APP_VERSION)
+        sys.exit(0)
+    if "--restore-state" in sys.argv:
+        ok = load_state()
+        print("state restored" if ok else "state restore failed")
+        sys.exit(0 if ok else 1)
+    load_stats_history()
     load_state()
     load_full_access()
     targets = [load_map, load_ship_roles, follow, analyze, market_loop]
     if DOTLAN_ENABLED:
         targets.append(enrich_loop)
+    if ALERT_WEBHOOK_URL:
+        targets.append(alert_loop)
     for target in targets:
         threading.Thread(target=target, daemon=True).start()
     srv = BoundedThreadingHTTPServer((HOST, PORT), Web)
@@ -3080,4 +3488,5 @@ if __name__ == "__main__":
     finally:
         srv.shutdown()
         save_state()
+        save_stats_history()
         srv.server_close()

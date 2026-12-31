@@ -623,7 +623,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
 fi
 
 # --- Проверка окружения ---
-for file in app.py app.js app.css index.html webguard.py install.sh deploy.sh menu.sh \
+for file in app.py app.js app.css index.html manifest.json sw.js icon.svg webguard.py install.sh deploy.sh menu.sh \
             systemd/zames.service systemd/zames-web-guard.service systemd/zames-web-guard.timer \
             deploy/zames.env.example deploy/deploy.conf.example; do
     [ -f "$SOURCE_DIR/$file" ] || die "missing $SOURCE_DIR/$file"
@@ -663,7 +663,7 @@ git -C "$APP_DIR" remote set-url origin "$REMOTE_URL"
 git -C "$APP_DIR" checkout --quiet "$BRANCH" 2>/dev/null || true
 git -C "$APP_DIR" branch --set-upstream-to="origin/$BRANCH" "$BRANCH" >/dev/null 2>&1 || true
 
-for file in app.py app.js app.css index.html webguard.py install.sh deploy.sh menu.sh \
+for file in app.py app.js app.css index.html manifest.json sw.js icon.svg webguard.py install.sh deploy.sh menu.sh \
             systemd/zames.service systemd/zames-web-guard.service systemd/zames-web-guard.timer; do
     [ -f "$APP_DIR/$file" ] || die "missing $APP_DIR/$file after install copy"
 done

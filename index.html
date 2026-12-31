@@ -11,6 +11,7 @@
 <link rel="manifest" href="/manifest.json">
 </head>
 <body>
+<a class="skip-link" href="#list">К ленте боёв</a>
 <div class="app">
   <header class="topbar">
     <div class="topbar-main">
@@ -30,6 +31,7 @@
 <a href="/wormhole" data-mode-link="wormhole">Wormholes</a>
       </nav>
       <div class="feed-pill" id="feedPill" data-state="wait" aria-live="polite" tabindex="0" role="button" aria-haspopup="true" aria-expanded="false" aria-controls="statusPop" title="Статус ленты и серверов EVE Online"><i></i><span id="feedText">Подключение</span></div>
+      <button type="button" class="theme-btn" id="settingsBtn" title="Настройки" aria-label="Настройки" aria-haspopup="dialog" aria-controls="settingsModal"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg></button>
       <button type="button" class="theme-btn" id="themeBtn" title="Сменить тему" aria-label="Сменить тему оформления"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>
       <div id="authBox"></div>
     </div>
@@ -66,6 +68,7 @@
   <main class="workspace">
     <section class="map-stage" id="mapbox" aria-label="Карта New Eden">
       <canvas id="map" tabindex="0" role="application" aria-label="Интерактивная карта систем и боёв EVE Online"></canvas>
+      <canvas id="minimap" width="150" height="108" aria-label="Миникарта: клик перемещает вид" title="Миникарта: клик перемещает вид"></canvas>
       <div class="map-tools" role="group" aria-label="Управление картой">
         <button type="button" id="zoomIn" title="Приблизить" aria-label="Приблизить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
         <button type="button" id="zoomOut" title="Отдалить" aria-label="Отдалить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
@@ -73,6 +76,9 @@
       <button type="button" id="mapFull" title="Карта на весь экран" aria-label="Карта на весь экран" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
       <button type="button" id="saveView" title="Сохранить вид карты" aria-label="Сохранить вид карты">С</button>
       <button type="button" id="restoreView" title="Восстановить вид карты" aria-label="Восстановить вид карты">В</button>
+      <button type="button" id="heatToggle" title="Тепловая карта потерь" aria-label="Тепловая карта потерь" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg></button>
+      <button type="button" id="labelsToggle" title="Подписи систем" aria-label="Подписи систем" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M8 12h12M8 18h8"/></svg></button>
+      <button type="button" id="minimapToggle" title="Миникарта" aria-label="Миникарта" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="1"/><path d="M8 9h8v6H8z"/></svg></button>
         <button type="button" id="mapFilter" class="map-filter" title="Фильтры карты" aria-label="Фильтры карты" aria-controls="filterPanel" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></button>
       </div>
       <button type="button" class="filter-badge" id="filterBadge" aria-controls="filterPanel" aria-expanded="false" title="Открыть фильтры" hidden></button>
@@ -146,7 +152,9 @@
         <button type="button" class="feed-tab" role="tab" aria-selected="false" aria-controls="list" data-feed-mode="history">История <b id="historyCount">0</b></button>
       </div>
       <div class="feed-error" id="feedError" hidden></div>
+      <button type="button" class="new-events" id="newEvents" hidden></button>
       <div class="list" id="list"></div>
+      <button type="button" class="ghost-btn feed-more" id="feedMore" hidden></button>
       <div class="side-foot">
         <span>Данные zKillboard и CCP (ESI, SDE). Неофициальный фанатский проект.</span>
         <span id="updated">обновлено —</span>
@@ -283,7 +291,7 @@
             </div>
           </section>
           <div class="stats-chart" id="statsChart" hidden>
-            <div class="stats-chart-head"><span id="statsChartTitle">Потери за 6 часов</span><span class="stats-chart-total" id="statsChartTotal">—</span></div>
+            <div class="stats-chart-head"><span id="statsChartTitle">Потери за 6 часов</span><select id="statsPeriod" class="stats-period" aria-label="Период статистики"><option value="6">6 ч</option><option value="24">24 ч</option><option value="168">7 дней</option></select><span class="stats-chart-total" id="statsChartTotal">—</span></div>
             <div class="stats-locked" id="statsLocked" hidden>
               <span>Статистика потерь доступна с полным доступом.</span>
               <button type="button" class="ghost-btn" id="statsUnlock">Ввести пароль</button>
@@ -322,10 +330,46 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg>
       </button>
     </div>
+    <div class="help-search-row"><label class="sr-only" for="helpSearch">Поиск по справке</label><input id="helpSearch" type="search" placeholder="Поиск по справке: фильтры, отчёт, карта…" autocomplete="off" spellcheck="false"></div>
     <div class="help-body" id="helpBox"></div>
     <div class="help-tools">
       <span class="field-label">Настройки отображения</span>
       <button type="button" class="calm-btn" id="calmBtn" aria-pressed="false" title="Меньше анимации" aria-label="Меньше анимации"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M8 8h8M8 16h8"/></svg><span>Меньше анимации</span></button>
+    </div>
+  </section>
+  <div class="help-backdrop" id="settingsBackdrop" hidden></div>
+  <section class="help-modal settings-modal" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" tabindex="-1" hidden>
+    <div class="help-head">
+      <div class="drawer-title">
+        <h2 id="settingsTitle">Настройки</h2>
+        <p>Внешний вид, уведомления и локальные данные</p>
+      </div>
+      <button type="button" class="drawer-close" id="settingsClose" aria-label="Закрыть настройки" title="Закрыть">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg>
+      </button>
+    </div>
+    <div class="help-body settings-body">
+      <div class="settings-row">
+        <label for="settingsTheme">Тема оформления</label>
+        <select id="settingsTheme"><option value="light">Светлая</option><option value="dark">Тёмная</option><option value="deep">Очень тёмная</option></select>
+      </div>
+      <div class="settings-row">
+        <span>Движение и анимации</span>
+        <button type="button" class="ghost-btn" id="settingsCalm" aria-pressed="false">Меньше анимации</button>
+      </div>
+      <div class="settings-row">
+        <span>Уведомления о боях в отслеживаемых системах</span>
+        <button type="button" class="ghost-btn" id="settingsNotify">Разрешить уведомления</button>
+      </div>
+      <div class="settings-row">
+        <span>Локальный кэш ленты и карты</span>
+        <button type="button" class="ghost-btn" id="settingsClearCache">Очистить кэш</button>
+      </div>
+      <div class="settings-row">
+        <span>Версия приложения</span>
+        <b id="settingsVersion">—</b>
+      </div>
+      <p class="settings-note">Настройки хранятся в этом браузере. Сохранённые Battle report доступны по ссылке /r/&lt;id&gt; и живут на сервере ограниченное время.</p>
     </div>
   </section>
 </div>

@@ -1,0 +1,184 @@
+import http.client
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+import app  # noqa: E402
+
+
+class EnhancementEndpointTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.old = (app.REPORTS_FILE, app.reports_cache, app.RATE_LIMIT_PER_MIN,
+                    app.RATE_BURST, app.sessions)
+        app.REPORTS_FILE = os.path.join(self.tmp.name, "reports.json")
+        app.reports_cache = None
+        app.RATE_LIMIT_PER_MIN, app.RATE_BURST = 6000, 1000
+        app.rate_buckets.clear()
+
+    def tearDown(self):
+        (app.REPORTS_FILE, app.reports_cache, app.RATE_LIMIT_PER_MIN,
+         app.RATE_BURST, app.sessions) = self.old
+        app.rate_buckets.clear()
+
+    def _server(self):
+        srv = app.BoundedThreadingHTTPServer(("127.0.0.1", 0), app.Web)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
+        return http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+
+    def test_meta_is_public_and_versioned(self):
+        c = self._server()
+        c.request("GET", "/api/meta")
+        r = c.getresponse()
+        body = json.loads(r.read())
+        self.assertEqual(r.status, 200)
+        self.assertEqual(body["version"], app.APP_VERSION)
+        self.assertIn("changelog", body)
+        self.assertIn(168, body["stats_periods"])
+        self.assertIn("reports", " ".join(body["endpoints"]))
+        c.close()
+
+    def test_report_roundtrip_auth_sanitize_and_shell(self):
+        app.sessions.clear()
+        app.sessions["tok"] = {"character_id": 1, "name": "P", "csrf": "c",
+                               "lock": threading.Lock(), "full": True}
+        c = self._server()
+        event = {"system_id": 30000142, "name": "Jita", "kills": 4,
+                 "note": "<script>alert(1)</script>", "ships": {"lost": []}}
+        c.request("POST", "/api/reports", body=json.dumps({"event": event, "kind": "f"}),
+                  headers={"Cookie": "zames_session=tok", "X-CSRF-Token": "c",
+                           "Content-Type": "application/json"})
+        r = c.getresponse()
+        made = json.loads(r.read())
+        self.assertEqual(r.status, 201)
+        rid = made["id"]
+        self.assertEqual(made["url"], "/r/" + rid)
+        c.request("GET", "/api/reports/" + rid)
+        r = c.getresponse()
+        r.read()
+        self.assertEqual(r.status, 401)
+        c.request("GET", "/api/reports/" + rid, headers={"Cookie": "zames_session=tok"})
+        r = c.getresponse()
+        saved = json.loads(r.read())["report"]
+        self.assertEqual(r.status, 200)
+        self.assertNotIn("<script>", saved["event"]["note"])
+        self.assertEqual(saved["event"]["system_id"], 30000142)
+        c.request("GET", "/r/" + rid)
+        r = c.getresponse()
+        html = r.read().decode("utf-8")
+        self.assertEqual(r.status, 200)
+        self.assertIn('id="settingsModal"', html)
+        c.close()
+
+    def test_report_requires_csrf_and_full_access(self):
+        app.sessions.clear()
+        app.sessions["tok"] = {"character_id": 1, "name": "P", "csrf": "c",
+                               "lock": threading.Lock(), "full": True}
+        c = self._server()
+        body = json.dumps({"event": {"system_id": 30000142}})
+        c.request("POST", "/api/reports", body=body,
+                  headers={"Cookie": "zames_session=tok", "Content-Type": "application/json"})
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 403)
+        app.sessions["tok"]["full"] = False
+        c.request("POST", "/api/reports", body=body,
+                  headers={"Cookie": "zames_session=tok", "X-CSRF-Token": "c",
+                           "Content-Type": "application/json"})
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 403)
+        c.close()
+
+
+class EnhancementLogicTests(unittest.TestCase):
+    def test_loss_stats_extended_periods_and_filters(self):
+        now = (int(time.time() // 3600) * 3600) + 1800
+        hour = int(now // 3600)
+        old = (dict(app.stats_hourly), dict(app.systems), dict(app.names))
+        try:
+            app.stats_hourly.clear()
+            app.stats_hourly.update({
+                str(hour - 1): {"10": {"n": 3, "a": {"7": 2, "8": 1}}},
+                str(hour - 30): {"11": {"n": 5, "a": {"8": 5}}},
+            })
+            app.systems.update({10: {"name": "Jita", "region": "R1", "sec": 0.9},
+                                11: {"name": "Amarr", "region": "R2", "sec": 1.0}})
+            app.names.update({7: "Alpha", 8: "Bravo"})
+            day = app.loss_stats(now=now, hours=24)
+            self.assertEqual(day["hours"], 24)
+            self.assertEqual(len(day["counts"]), 24)
+            self.assertEqual(day["total"], 3)
+            week = app.loss_stats(now=now, hours=168)
+            self.assertEqual(week["total"], 8)
+            self.assertEqual(week["top"][0]["system_id"], 11)
+            filtered = app.loss_stats(now=now, hours=168, ally="alpha")
+            self.assertEqual(filtered["total"], 2)
+            regional = app.loss_stats(now=now, hours=168, region="R2")
+            self.assertEqual(regional["total"], 5)
+        finally:
+            app.stats_hourly.clear(); app.stats_hourly.update(old[0])
+            app.systems.clear(); app.systems.update(old[1])
+            app.names.clear(); app.names.update(old[2])
+
+    def test_alert_webhook_deduplicates_new_fights(self):
+        now = time.time()
+        old = (app.active, app.systems, dict(app._alert_sent), app.ALERT_WEBHOOK_URL,
+               app.ALERT_SYSTEMS)
+        try:
+            app.active.clear()
+            app.systems.clear()
+            app._alert_sent.clear()
+            app.ALERT_WEBHOOK_URL = "https://example.invalid/hook"
+            app.ALERT_SYSTEMS = set()
+            app.systems[10] = {"name": "Jita", "region": "The Forge"}
+            app.active[10] = {"kills": {1: {"pilots": {1, 2}, "isk": 123.0, "ts": now}}}
+            sent = []
+            with mock.patch.object(app, "_webhook_send", side_effect=lambda u, p: sent.append(p)):
+                self.assertEqual(app.alert_new_fights(now), 1)
+                self.assertEqual(app.alert_new_fights(now), 0)
+            self.assertEqual(len(sent), 1)
+            self.assertIn("Jita", sent[0]["text"])
+            self.assertEqual(sent[0]["event"]["kills"], 1)
+        finally:
+            app.active.clear(); app.active.update(old[0])
+            app.systems.clear(); app.systems.update(old[1])
+            app._alert_sent.clear(); app._alert_sent.update(old[2])
+            app.ALERT_WEBHOOK_URL = old[3]
+            app.ALERT_SYSTEMS = old[4]
+
+    def test_cli_version(self):
+        r = subprocess.run([sys.executable, str(ROOT / "app.py"), "--version"],
+                           capture_output=True, text=True, timeout=10)
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.stdout.strip(), app.APP_VERSION)
+
+    def test_static_ui_contract_for_new_features(self):
+        html = (ROOT / "index.html").read_text(encoding="utf-8")
+        js = (ROOT / "app.js").read_text(encoding="utf-8")
+        css = (ROOT / "app.css").read_text(encoding="utf-8")
+        for needle in ('id="settingsModal"', 'id="helpSearch"', 'id="statsPeriod"',
+                       'id="minimap"', 'id="heatToggle"', 'id="labelsToggle"',
+                       'id="newEvents"', 'id="feedMore"', 'class="skip-link"'):
+            self.assertIn(needle, html)
+        for needle in ("function loadMeta", "api/meta", "function saveReportLink",
+                       "api/reports", "function loadSavedReport", "savedReportId",
+                       "function drawMinimap", "function setSettings", "helpQuery",
+                       "statsHours", "sseFails"):
+            self.assertIn(needle, js)
+        for needle in (".settings-row", ".help-search-row", ".stats-period",
+                       ".skeleton-card", ".new-events", ".skip-link", "#minimap"):
+            self.assertIn(needle, css)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -86,6 +86,9 @@ function capitalInfo(o){
 }
 function eventCapCount(o){let n=0;for(const v of capitalInfo(o).values()) n+=v.n;return n}
 let showCamps=true;
+let showHeat=true,showLabels=true,showMinimap=true;
+try{showHeat=localStorage.getItem('zames-heat')!=='0';showLabels=localStorage.getItem('zames-labels')!=='0';showMinimap=localStorage.getItem('zames-minimap')!=='0'}catch(e){}
+let meta=null,helpQuery='',statsHours=6,feedLimit=12,newEventsCount=0,mapBounds={minX:0,maxX:1000,minY:0,maxY:1000},savedReportLoaded=false,savedReportKind=null;
 let routeTo=null,hoverCluster=null,statsData=null,statsKey='',statsBusy=false;
 const CLUSTER_ZOOM=1.15;
 const THEME_NAMES={light:'светлая',dark:'тёмная',deep:'очень тёмная'};
@@ -107,9 +110,11 @@ let urlRestored=false,restoringUrl=false;
 const params=new URLSearchParams(location.search);
 const loginFlag=params.get('login');
 const wormholeMode=location.pathname.replace(/\/+$/,'')==='/wormhole'||params.get('mode')==='wormhole';
-const initialParams={o:params.get('o'),r:params.get('r'),s:params.get('s'),k:params.get('k'),sec:params.get('sec'),mp:params.get('mp'),mk:params.get('mk'),mi:params.get('mi'),rg:params.get('rg'),al:params.get('al'),hr:params.get('hr'),nd:params.get('nd'),sh:params.get('sh'),cp:params.get('cp'),cr:params.get('cr'),cap:params.get('cap'),share:params.get('share'),br:params.get('br')};
+const initialParams={o:params.get('o'),r:params.get('r'),s:params.get('s'),k:params.get('k'),sec:params.get('sec'),mp:params.get('mp'),mk:params.get('mk'),mi:params.get('mi'),rg:params.get('rg'),al:params.get('al'),hr:params.get('hr'),nd:params.get('nd'),sh:params.get('sh'),cp:params.get('cp'),cr:params.get('cr'),cap:params.get('cap'),share:params.get('share'),br:params.get('br'),fd:params.get('fd'),hp:params.get('hp')};
+const savedReportMatch=location.pathname.match(/^\/r\/([A-Za-z0-9_-]{6,32})\/?$/);
+const savedReportId=savedReportMatch?savedReportMatch[1]:null;
 // ?br=1 — приложение открыто как отдельная страница battle report в новой вкладке.
-const brMode=initialParams.br==='1'&&/^\d+$/.test(String(initialParams.s||''));
+const brMode=!!savedReportId||(initialParams.br==='1'&&/^\d+$/.test(String(initialParams.s||'')));
 if(brMode) document.title='Battle report';
 if(params.has('login')) history.replaceState(null,'',location.pathname);
 
@@ -382,6 +387,30 @@ function clusterList(){
   }
   return out.length?out:null;
 }
+function drawMinimap(w,h){
+  const mini=$('minimap');if(!mini) return;
+  if(!showMinimap){mini.hidden=true;return}
+  mini.hidden=false;
+  const mw=mini.clientWidth||150,mh=mini.clientHeight||108,dpr=Math.min(window.devicePixelRatio||1,2);
+  if(mini.width!==Math.round(mw*dpr)||mini.height!==Math.round(mh*dpr)){mini.width=Math.round(mw*dpr);mini.height=Math.round(mh*dpr)}
+  const c=mini.getContext('2d');if(!c) return;
+  c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,mw,mh);
+  const b=mapBounds,sx=b.maxX-b.minX||1,sy=b.maxY-b.minY||1;
+  c.fillStyle=C.tipBg||'#0a182b';c.fillRect(0,0,mw,mh);
+  c.fillStyle=C.star||'#7b8ca6';c.globalAlpha=.55;
+  let i=0;
+  for(const s of sys.values()){
+    if((i++%3)!==0) continue;
+    if(wormholeMode&&!s.wh) continue;
+    const x=(s.x-b.minX)/sx*mw,y=(s.y-b.minY)/sy*mh;
+    c.fillRect(x,y,1,1);
+  }
+  c.globalAlpha=1;
+  const wx0=(0-view.x)/view.k,wy0=(0-view.y)/view.k,wx1=(w-view.x)/view.k,wy1=(h-view.y)/view.k;
+  const rx=(wx0-b.minX)/sx*mw,ry=(wy0-b.minY)/sy*mh,rw=Math.max(4,(wx1-wx0)/sx*mw),rh=Math.max(4,(wy1-wy0)/sy*mh);
+  c.strokeStyle=C.accent||'#4cc3f0';c.lineWidth=1;c.strokeRect(rx,ry,rw,rh);
+  c.fillStyle=rgba(C.accent||'#4cc3f0',.12);c.fillRect(rx,ry,rw,rh);
+}
 function draw(){
   const w=cv.clientWidth,h=cv.clientHeight;if(!w||!h) return;
   syncTouchAction();
@@ -423,7 +452,7 @@ function draw(){
     g.fillRect(x-r,y-r,r*2,r*2);
   }
   g.globalAlpha=1;
-  if(kind!=='gang'&&blobHot){
+  if(showHeat&&kind!=='gang'&&blobHot){
     for(const hd of heatList()){
       const id=hd[0],n=hd[1],ago=hd[2];
       if(!ok(id)) continue;
@@ -549,7 +578,7 @@ function draw(){
     }
     g.globalAlpha=1;g.textAlign='left';g.textBaseline='alphabetic';
   }
-  if(k>4.6){
+  if(showLabels&&k>4.6){
     g.font='500 12px '+SANS;g.fillStyle=C.dim;g.globalAlpha=.94;
     const prio=new Map();
     if(origin) prio.set(+origin,0);
@@ -635,10 +664,11 @@ function draw(){
     g.globalAlpha=1;g.fillStyle=C.you;g.fillText(label,lx,ly);
     g.globalAlpha=1;
   }
+  drawMinimap(w,h);
 }
 function updateUpdated(){
   const el=$('updated'),app=document.querySelector('.app');
-  const stale=st.error||(st.loaded&&!st.feed_ok);
+  const stale=st.error||(st.loaded&&!st.feed_ok)||(!!lastOkAt&&Date.now()-lastOkAt>90000);
   app.classList.toggle('is-stale',stale);
   if(!lastOkAt){el.textContent=st.error?'данные устарели':'обновлено —';return}
   const ago=Math.max(0,Math.floor((Date.now()-lastOkAt)/1000));
@@ -1205,7 +1235,7 @@ function setReportTab(tab,refocus,where){
 }
 
 /* ===== Battle report — отдельная страница (?br=1) ===== */
-function brKind(){const k=initialParams.k;return k==='all'?'c':k==='gang'?'g':'f';}
+function brKind(){if(savedReportKind) return savedReportKind;const k=initialParams.k;return k==='all'?'c':k==='gang'?'g':'f';}
 let brReplayTimer=null;
 function zkEntity(kind,id,name,cls){
   const n=String(name||'—'),i=+id||0,c=cls?` class="${esc(cls)}"`:'';
@@ -1579,7 +1609,7 @@ function renderBattleReportPage(o){
   stage.innerHTML=`<div class="br-page">
     <header class="br-page-head">
       <div class="br-page-title"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><h1>${esc(s.name||sid)}</h1><span class="br-page-region">${esc(s.region||'')}</span>${cardKindTag(ev,kind,!!ev.ended)}</div>
-      <div class="br-page-actions"><a class="zk-link" href="${zkUrl(sid)}" target="_blank" rel="noopener noreferrer">zKillboard ↗</a><button type="button" class="ghost-btn" data-br-copy-link="1">${t('copyLink')}</button><div class="br-export-menu"><button type="button" class="ghost-btn" data-br-export-toggle="1">Экспорт ▾</button><div class="br-export-list" hidden><button type="button" class="ghost-btn" data-br-export-png="1">PNG</button><button type="button" class="ghost-btn" data-br-export-jpeg="1">JPEG</button><button type="button" class="ghost-btn" data-br-print="1">Печать</button><button type="button" class="ghost-btn" data-br-export-html="1">HTML</button><button type="button" class="ghost-btn" data-br-export-csv="1">CSV</button><button type="button" class="ghost-btn" data-export="json" data-export-kind="${kind}" data-export-id="${sid}">JSON</button></div></div><a class="ghost-btn" href="/">К карте</a></div>
+      <div class="br-page-actions"><a class="zk-link" href="${zkUrl(sid)}" target="_blank" rel="noopener noreferrer">zKillboard ↗</a><button type="button" class="ghost-btn" data-br-copy-link="1">${t('copyLink')}</button><button type="button" class="ghost-btn" data-br-save-link="1">Сохранить ссылку</button><div class="br-export-menu"><button type="button" class="ghost-btn" data-br-export-toggle="1">Экспорт ▾</button><div class="br-export-list" hidden><button type="button" class="ghost-btn" data-br-export-png="1">PNG</button><button type="button" class="ghost-btn" data-br-export-jpeg="1">JPEG</button><button type="button" class="ghost-btn" data-br-print="1">Печать</button><button type="button" class="ghost-btn" data-br-export-html="1">HTML</button><button type="button" class="ghost-btn" data-br-export-csv="1">CSV</button><button type="button" class="ghost-btn" data-export="json" data-export-kind="${kind}" data-export-id="${sid}">JSON</button></div></div><a class="ghost-btn" href="/">К карте</a></div>
     </header>
     <p class="br-page-sub">${esc(s.region||'New Eden')} · ${esc(s.name||sid)} · ${dateStr} · длительность ${durText(minutes*60)}</p>
     <div class="br-summary-line">${summary}</div>
@@ -1629,6 +1659,8 @@ function renderBattleReportPage(o){
   stage.querySelectorAll('[data-br-copy-eft]').forEach(b=>b.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(b.getAttribute('data-br-copy-eft')||'');showToast('EFT скопирован')}catch(e){showToast('Не удалось')}}));
   const copyBtn=stage.querySelector('[data-br-copy-link]');
   if(copyBtn) copyBtn.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(location.href);showToast('Ссылка скопирована')}catch(e){showToast('Не удалось скопировать')}});
+  const saveLinkBtn=stage.querySelector('[data-br-save-link]');
+  if(saveLinkBtn) saveLinkBtn.addEventListener('click',()=>saveReportLink(ev,kind,saveLinkBtn));
   const printBtn=stage.querySelector('[data-br-print]');
   if(printBtn) printBtn.addEventListener('click',()=>window.print());
   const htmlBtn=stage.querySelector('[data-br-export-html]');
@@ -1646,8 +1678,40 @@ function renderBattleReportPage(o){
   stage.querySelectorAll('[data-w]').forEach(el=>{el.style.width=el.dataset.w+'%'});
   document.title=`Battle report — ${s.name||sid}`;
 }
+async function saveReportLink(ev,kind,btn){
+  if(!ev) return;
+  if(!(st.me&&st.me.logged_in&&st.me.full_access)){showToast('Нужен полный доступ');return}
+  if(btn){btn.disabled=true;btn.textContent='Сохраняю…'}
+  try{
+    const r=await fetch('/api/reports',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':(st.me&&st.me.csrf)||''},body:JSON.stringify({event:ev,kind:kind||'f'})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
+    const url=new URL(d.url||('/r/'+d.id),location.origin).href;
+    try{await navigator.clipboard.writeText(url)}catch(e){}
+    showToast('Ссылка на отчёт сохранена и скопирована');
+    if(btn){btn.textContent='Ссылка скопирована';setTimeout(()=>{btn.textContent='Сохранить ссылку';btn.disabled=false},1800)}
+  }catch(e){
+    showToast('Не удалось сохранить отчёт: '+(e.message||'ошибка'));
+    if(btn){btn.textContent='Сохранить ссылку';btn.disabled=false}
+  }
+}
+async function loadSavedReport(){
+  if(!savedReportId||savedReportLoaded) return;
+  if(!(st.me&&st.me.logged_in&&st.me.full_access)) return;
+  savedReportLoaded=true;
+  try{
+    const r=await fetch('/api/reports/'+encodeURIComponent(savedReportId),{cache:'no-store'});
+    if(!r.ok) throw new Error('report '+r.status);
+    const d=await r.json(),rep=d.report||{};
+    savedReportKind=rep.kind||null;
+    if(rep.event) renderBattleReportPage(rep.event);else renderBattleReportPage(null);
+  }catch(e){
+    renderBattleReportPage(null);
+  }
+}
 function openBattleReportPage(){
   if(!brMode) return;
+  if(savedReportId){loadSavedReport();return}
   const id=+initialParams.s||0;
   if(!id){renderBattleReportPage(null);return}
   if(!st.loaded){if(pendingShareTries++<40) schedulePendingShare();return}
@@ -2052,25 +2116,30 @@ function panel(){
   }
   tickerBase=tickItems;renderTicker();
   renderMapTable();
-  let html='',feedCount='загрузка…';
+  let html='',feedCount='загрузка…',feedTotal=0;
   if(feedLocked()){html='<div class="state"><b>Доступ закрыт</b><span>Введите пароль DarkSide, чтобы увидеть ленту боёв.</span></div>';feedCount='доступ ограничен';}
   else if(!st.loaded&&st.error) html='<div class="state"><b>Нет связи с сервером</b><span>Повторю запрос автоматически.</span></div>';
-  else if(!st.loaded) html='<div class="state">Загружаю данные ленты…</div>';
+  else if(!st.loaded) html='<div class="state">Загружаю данные ленты…</div>'+'<div class="skeleton-card" aria-hidden="true"></div>'.repeat(4);
   else{
     const feedFights=sortFeedList((st.active||[]).filter(o=>(!darkExcluded||!o.dark)&&inFeed(o)&&eventKind(o)==='f')),
       feedGangs=sortFeedList(wormholeMode?[]:(st.gangs||[]).filter(o=>(!darkExcluded||!o.dark)&&inFeed(o)));
     const feedCamps=sortFeedList(wormholeMode?[]:(showCamps?(st.camps||[]).filter(o=>(!darkExcluded||!o.dark)&&inFeed(o)):[]));
     const history=sortFeedList((st.ended||[]).filter(o=>(!darkExcluded||!o.dark)&&inFeed(o)&&eventKind(o)==='f'),'ended');
     const total=feedMode==='history'?history.length:feedFights.length+feedGangs.length+feedCamps.length;
+    feedTotal=total;
     feedCount=feedMode==='history'?`${total} ${plural(total,'завершённый бой','завершённых боя','завершённых боёв')}`:`${total} ${plural(total,'событие','события','событий')}`;
     if(st.cached) feedCount+=' · сохранено';
     if(feedMode==='history'){
-      html=history.length?'<div class="list-sec">Завершённые бои</div>'+history.map(cardEnded).join(''):'<div class="state"><b>История пока пуста</b><span>Завершённые крупные бои появятся здесь и сохранятся в кэше сервера.</span></div>';
+      const shown=history.slice(0,feedLimit);
+      html=history.length?'<div class="list-sec">Завершённые бои</div>'+shown.map(cardEnded).join(''):'<div class="state"><b>История пока пуста</b><span>Завершённые крупные бои появятся здесь и сохранятся в кэше сервера.</span></div>';
     }else if(feedFights.length||feedGangs.length||feedCamps.length){
       const sections=[feedFights.length,feedGangs.length,feedCamps.length].filter(Boolean).length>1;
-      html+=(feedFights.length?(sections?'<div class="list-sec">Бои</div>':'')+feedFights.map(cardFight).join(''):'')+
-            (feedGangs.length?(sections?'<div class="list-sec">Ганги</div>':'')+feedGangs.map(cardGang).join(''):'')+
-            (feedCamps.length?(sections?'<div class="list-sec">Кемпы</div>':'')+feedCamps.map(cardCamp).join(''):'');
+      let left=feedLimit;
+      const take=arr=>{const part=arr.slice(0,Math.max(0,left));left-=part.length;return part};
+      const sf=take(feedFights),sg=take(feedGangs),sc=take(feedCamps);
+      html+=(sf.length?(sections?'<div class="list-sec">Бои</div>':'')+sf.map(cardFight).join(''):'')+
+            (sg.length?(sections?'<div class="list-sec">Ганги</div>':'')+sg.map(cardGang).join(''):'')+
+            (sc.length?(sections?'<div class="list-sec">Кемпы</div>':'')+sc.map(cardCamp).join(''):'');
     }else{
       const gr=st.gang_rule||[3,40];
       html+=`<div class="state"><b>Пока тихо</b><span>Бой — от ${st.rule[0]} потерь и ${st.rule[1]} пилотов за ${st.window||15} минут.<br>Ганг — ${gr[0]}–${gr[1]} пилотов с общими киллами за ${st.gang_window||30} минут.<br>Кемп — 2+ общих атакующих и 2+ килла в одной системе за 10 минут.</span></div>`;
@@ -2093,6 +2162,10 @@ function panel(){
     if(!seenCards.has(key)){el.classList.add('card-in');el.style.animationDelay=Math.min(freshIdx++,10)*24+'ms'}
   }
   seenCards=keys;
+  const moreBtn=$('feedMore');
+  if(moreBtn){moreBtn.hidden=!(feedTotal>feedLimit);moreBtn.textContent=`Показать ещё (${Math.max(0,feedTotal-feedLimit)})`;}
+  const newBtn=$('newEvents');
+  if(newBtn){newBtn.hidden=!(newEventsCount>0&&feedMode==='active');newBtn.textContent=`Новых событий: ${newEventsCount} · показать`;}
   if(focusId){
     const el=list.querySelector(`.card[data-id="${focusId}"]`);
     if(el) el.focus({preventScroll:true});
@@ -2199,6 +2272,7 @@ function statsQuery(){
   const q=new URLSearchParams();
   if(adv.region) q.set('region',adv.region);
   if(adv.ally.trim()) q.set('ally',adv.ally.trim());
+  q.set('hours',String(statsHours));
   return q.toString();
 }
 async function loadStats(force){
@@ -2234,8 +2308,10 @@ function renderStats(){
   if(locked) locked.hidden=true;
   if(bars) bars.hidden=false;
   const scope=[adv.region?'регион '+adv.region:'',adv.ally.trim()?'альянс «'+adv.ally.trim()+'»':''].filter(Boolean).join(' · ')||'вся карта';
-  const hours=+d.hours||6,total=+d.total||0;
-  $('statsChartTitle').textContent=`Потери за ${hours} ч · ${scope}`;
+  const hours=+d.hours||statsHours,total=+d.total||0;
+  const periodLabel=hours===168?'7 дней':`${hours} ч`;
+  const periodEl=$('statsPeriod');if(periodEl) periodEl.value=String(statsHours);
+  $('statsChartTitle').textContent=`Потери за ${periodLabel} · ${scope}`;
   $('statsChartTotal').textContent=`${total} ${plural(total,'потеря','потери','потерь')}`;
   const counts=Array.isArray(d.counts)?d.counts:[],starts=Array.isArray(d.starts)?d.starts:[],mx=Math.max(1,...counts);
   const barsEl=$('statsBars');
@@ -2454,12 +2530,16 @@ function syncUrl(){
   if(adv.ship.trim()) q.set('sh',adv.ship.trim());
   if(adv.capital) q.set('cap','1');
   if(!showCamps) q.set('cp','0');
+  if(feedMode==='history') q.set('fd','history');
+  if(statsHours!==6) q.set('hp',String(statsHours));
   if(initialParams.br==='1') q.set('br','1');
   const qs=q.toString();
   try{history.replaceState(null,'',location.pathname+(qs?'?'+qs:'')+location.hash)}catch(e){}
 }
 function applyUrlState(){
   restoringUrl=true;
+  if(['active','history'].includes(initialParams.fd)) feedMode=initialParams.fd;
+  const hp=parseInt(initialParams.hp,10);if([6,24,168].includes(hp)) statsHours=hp;
   if(['all','fight','gang'].includes(initialParams.k)) kind=initialParams.k;
   secSet=new Set();
   if(initialParams.sec&&!String(initialParams.sec).includes('all')){
@@ -2760,6 +2840,7 @@ function renderHelp(){
   const r=st.rule||[10,20],gr=st.gang_rule||[3,40],win=st.window||15,gwin=st.gang_window||30;
   const box=$('helpBox');if(!box) return;
   const versions=[
+    ['2.0 — Сохранённые отчёты, периоды и настройки','Сохраняемые ссылки Battle report, статистика за 6 ч / 24 ч / 7 дней, панель настроек, миникарта, поиск по справке, PWA-обновление и вебхуки алертов.'],
     ['1.9 — Поиск, Battle report и экспорт','Подсветка найденной системы на карте и в режиме червоточин; кликабельные пилоты, корабли, корпорации и альянсы в Battle report; экспорт PNG и JPEG; исправлено сохранение деталей киллов и урона в состоянии; справка в карточках.'],
     ['1.8 — Пилоты в Battle report и API','Пилоты с никами, иконками корпораций и кораблей; стороны рядом и в три колонки; имена пилотов через ESI с fallback на ID; дедупликация киллов, эндпоинты /api/help, /api/doctrines, /api/trends и финальный удар.'],
     ['1.7 — Battle report и меню VDS','Логотипы альянсов и корпораций, команды сторон с метриками потерь и нанесённого ущерба, кораблями в бою и полосами эффективности; меню sudo zames по разделам.'],
@@ -2773,7 +2854,7 @@ function renderHelp(){
   box.innerHTML=`
   <div class="help-intro">
     <div>
-      <span class="help-version">Версия 1.9</span>
+      <span class="help-version">Версия ${esc((meta&&meta.version)||'2.0')}</span>
       <p>Короткая карта возможностей: что означают события и как работать с картой, лентой, фильтрами и Battle report.</p>
     </div>
     <div class="help-actions"><button type="button" class="ghost-btn tour-start" id="tourStart">Начать обучение</button></div>
@@ -2819,8 +2900,23 @@ function renderHelp(){
     <summary>История версий</summary>
     <div class="help-changelog-list">${versions.map(([title,text])=>`<div class="help-changelog-item"><b>Версия ${esc(title)}</b><p>${esc(text)}</p></div>`).join('')}</div>
   </details>`;
+  const q=helpQuery.trim().toLowerCase();
+  if(q){
+    let shown=0;
+    box.querySelectorAll('.help-card,.help-changelog-item').forEach(el=>{
+      const hit=el.textContent.toLowerCase().includes(q);
+      el.hidden=!hit;
+      if(hit) shown++;
+    });
+    if(!shown) box.insertAdjacentHTML('beforeend','<div class="help-no-results">Ничего не найдено. Попробуйте «фильтр», «отчёт», «карта» или «уведомления».</div>');
+  }
 }
 let helpReturnFocus=null;
+const helpSearchInput=$('helpSearch');
+if(helpSearchInput) helpSearchInput.addEventListener('input',()=>{
+  helpQuery=helpSearchInput.value||'';
+  renderHelp();
+});
 function setHelp(open){
   const modal=$('helpModal'),back=$('helpBackdrop'),btn=$('helpBtn');
   if(!modal) return;
@@ -2838,11 +2934,92 @@ function setHelp(open){
   }else{
     modal.hidden=true;if(back) back.hidden=true;
     if(btn) btn.setAttribute('aria-expanded','false');
+    helpQuery='';if(helpSearchInput) helpSearchInput.value='';
     const ret=helpReturnFocus&&helpReturnFocus.isConnected?helpReturnFocus:btn;
     helpReturnFocus=null;
     if(ret){try{ret.focus({preventScroll:true})}catch(e){}}
   }
 }
+let settingsReturnFocus=null;
+function syncSettings(){
+  const th=$('settingsTheme');if(th) th.value=document.documentElement.dataset.theme||'dark';
+  const c=$('settingsCalm');if(c){c.setAttribute('aria-pressed',String(calm));c.textContent=calm?'Меньше анимации: включено':'Меньше анимации';}
+  const n=$('settingsNotify');
+  if(n){
+    const sup=!('Notification' in window)?'недоступно':Notification.permission==='granted'?'разрешены':Notification.permission==='denied'?'запрещены':'разрешить';
+    n.textContent='Уведомления: '+sup;
+    n.disabled=!('Notification' in window)||Notification.permission==='denied';
+  }
+  const v=$('settingsVersion');if(v) v.textContent=meta?('Версия '+(meta.version||'2.0')):'Версия 2.0';
+}
+function setSettings(open){
+  const modal=$('settingsModal'),back=$('settingsBackdrop'),btn=$('settingsBtn');
+  if(!modal) return;
+  open=!!open;
+  if(open){
+    if(modal.hidden){
+      const ae=document.activeElement;
+      settingsReturnFocus=ae&&ae!==document.body?ae:btn;
+    }
+    syncSettings();
+    modal.hidden=false;if(back) back.hidden=false;
+    if(btn) btn.setAttribute('aria-expanded','true');
+    const close=$('settingsClose');
+    if(close){try{close.focus({preventScroll:true})}catch(e){close.focus()}}
+  }else{
+    modal.hidden=true;if(back) back.hidden=true;
+    if(btn) btn.setAttribute('aria-expanded','false');
+    const ret=settingsReturnFocus&&settingsReturnFocus.isConnected?settingsReturnFocus:btn;
+    settingsReturnFocus=null;
+    if(ret){try{ret.focus({preventScroll:true})}catch(e){}}
+  }
+}
+async function loadMeta(){
+  try{
+    const r=await fetch('/api/meta',{cache:'no-cache'});
+    if(!r.ok) return;
+    const d=await r.json();
+    if(d&&typeof d==='object') meta=d;
+  }catch(e){}
+  syncSettings();
+  if($('helpModal')&&!$('helpModal').hidden) renderHelp();
+}
+if($('settingsBtn')) $('settingsBtn').addEventListener('click',()=>setSettings($('settingsModal').hidden));
+if($('settingsClose')) $('settingsClose').addEventListener('click',()=>setSettings(false));
+if($('settingsBackdrop')) $('settingsBackdrop').addEventListener('click',()=>setSettings(false));
+if($('settingsTheme')) $('settingsTheme').addEventListener('change',e=>{
+  applyTheme(e.target.value);syncSettings();
+});
+if($('settingsCalm')) $('settingsCalm').addEventListener('click',()=>{
+  calm=!calm;try{localStorage.setItem('zames-calm',calm?'1':'0')}catch(e){}
+  syncCalm();syncSettings();requestDraw();showToast(calm?'Меньше анимации: включено':'Меньше анимации: выключено');
+});
+if($('settingsNotify')) $('settingsNotify').addEventListener('click',async()=>{
+  if(!('Notification' in window)){showToast('Уведомления недоступны в этом браузере');return}
+  try{
+    const p=await Notification.requestPermission();
+    syncSettings();showToast(p==='granted'?'Уведомления разрешены':'Уведомления не разрешены');
+  }catch(e){showToast('Не удалось запросить уведомления')}
+});
+if($('settingsClearCache')) $('settingsClearCache').addEventListener('click',()=>{
+  try{localStorage.removeItem(CACHE_KEY);localStorage.removeItem('zames-map-view')}catch(e){}
+  showToast('Локальный кэш очищен');
+});
+document.addEventListener('keydown',e=>{
+  const modal=$('settingsModal');
+  if(!modal||modal.hidden) return;
+  if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();setSettings(false);return}
+  if(e.key==='Tab'){
+    const f=[...modal.querySelectorAll('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])')].filter(el=>!el.disabled&&!el.hidden&&el.offsetParent!==null);
+    if(f.length){
+      e.stopImmediatePropagation();
+      const first=f[0],last=f[f.length-1];
+      if(e.shiftKey&&(document.activeElement===first||!modal.contains(document.activeElement))){e.preventDefault();last.focus()}
+      else if(!e.shiftKey&&(document.activeElement===last||!modal.contains(document.activeElement))){e.preventDefault();first.focus()}
+    }
+  }
+});
+
 const filterPanel=$('filterPanel'),filterToggle=$('filterToggle'),filterScrim=$('filterScrim'),filterClose=$('filterClose'),filterBadge=$('filterBadge'),mapFilter=$('mapFilter');
 const TOUR_STEPS=[
   {sel:'#mapbox',title:'Карта',text:'Кольцо — активный бой, пятно — потери за период, линия — путь ганга. Клик по системе или событию открывает карточку и показывает её в ленте.'},
@@ -3003,7 +3180,7 @@ function syncCalm(){
 }
 if($('calmBtn')) $('calmBtn').addEventListener('click',()=>{
   calm=!calm;try{localStorage.setItem('zames-calm',calm?'1':'0')}catch(e){}
-  syncCalm();requestDraw();showToast(calm?'Меньше анимации: включено':'Меньше анимации: выключено');
+  syncCalm();syncSettings();requestDraw();showToast(calm?'Меньше анимации: включено':'Меньше анимации: выключено');
 });
 function syncFeedSort(){const el=$('feedSort');if(el) el.value=feedSort}
 if($('feedSort')) $('feedSort').addEventListener('change',e=>{
@@ -3057,7 +3234,7 @@ radiusEl.addEventListener('input',applyRadius);
 $('clearFilter').addEventListener('click',clearFilter);
 document.querySelectorAll('[data-feed-mode]').forEach(b=>b.addEventListener('click',()=>{
   const mode=b.dataset.feedMode;if(!['active','history'].includes(mode)||mode===feedMode) return;
-  feedMode=mode;expandedKey=null;panel();
+  feedMode=mode;expandedKey=null;feedLimit=12;panel();syncUrl();
 }));
 $('fShip').addEventListener('change',e=>{adv.ship=e.target.value;panel();requestDraw();syncUrl()});
 const fCapitalEl=$('fCapital');if(fCapitalEl) fCapitalEl.addEventListener('click',()=>{adv.capital=!adv.capital;syncAdvInputs();panel();requestDraw();syncUrl()});
@@ -3087,6 +3264,11 @@ if(fCorpEl) fCorpEl.addEventListener('input',e=>{
   clearTimeout(corpTimer);
   const v=e.target.value;
   corpTimer=setTimeout(()=>{adv.corp=v;panel();requestDraw();syncUrl()},140);
+});
+const statsPeriodEl=$('statsPeriod');
+if(statsPeriodEl) statsPeriodEl.addEventListener('change',()=>{
+  const v=parseInt(statsPeriodEl.value,10);if(![6,24,168].includes(v)) return;
+  statsHours=v;syncUrl();loadStats(true);
 });
 $('helpBtn').addEventListener('click',e=>{e.preventDefault();e.stopPropagation();setHelp($('helpModal').hidden)});
 const helpCloseBtn=$('helpClose');if(helpCloseBtn) helpCloseBtn.addEventListener('click',()=>setHelp(false));
@@ -3214,6 +3396,9 @@ async function loadMap(){
       if(!am.has(b))am.set(b,[]);am.get(b).push(a);
     }
     sys=nextSys;gatePts=new Float32Array(flat);adj=am;pathCache.clear();
+    let bMinX=Infinity,bMaxX=-Infinity,bMinY=Infinity,bMaxY=-Infinity;
+    for(const s of nextSys.values()){if(s.x<bMinX)bMinX=s.x;if(s.x>bMaxX)bMaxX=s.x;if(s.y<bMinY)bMinY=s.y;if(s.y>bMaxY)bMaxY=s.y}
+    mapBounds={minX:Number.isFinite(bMinX)?bMinX:0,maxX:Number.isFinite(bMaxX)?bMaxX:1000,minY:Number.isFinite(bMinY)?bMinY:0,maxY:Number.isFinite(bMaxY)?bMaxY:1000};
     regions=[...regAgg.values()].sort((a,b)=>b.n-a.n).map(r=>({name:r.name,x:r.x/r.n,y:r.y/r.n}));
     renderRegionOptions();
     $('mapState').hidden=true;$('mapState').innerHTML='';
@@ -3254,7 +3439,7 @@ function applyTheme(t){
   if(!THEMES.includes(t)) t='dark';
   document.documentElement.dataset.theme=t;
   try{localStorage.setItem('zames-theme',t)}catch(e){}
-  syncThemeBtn(t);
+  syncThemeBtn(t);syncSettings();
   if(!reduceMotion()){
     const root=document.documentElement;
     root.classList.add('theme-fade');
@@ -3525,6 +3710,8 @@ document.querySelector('aside').addEventListener('click',e=>{
   if(card){toggleCard(card);return}
   const b=e.target.closest('button');if(!b) return;
   if(b.id==='feedRetry'){clearTimeout(loadTimer);loadTimer=null;load();return}
+  if(b.id==='feedMore'){feedLimit+=12;panel();return}
+  if(b.id==='newEvents'){newEventsCount=0;$('list').scrollTop=0;panel();load();return}
   if(b.hasAttribute('data-clear-origin')){clearFilter();return}
   if(b.dataset.kind){kind=b.dataset.kind;panel();requestDraw();syncUrl();return}
   if(b.dataset.sec){
@@ -3603,6 +3790,24 @@ if(langToggleBtn) langToggleBtn.addEventListener('click',toggleLang);
 applyLang();
 if(saveViewBtn) saveViewBtn.addEventListener('click',saveMapView);
 if(restoreViewBtn) restoreViewBtn.addEventListener('click',restoreMapView);
+function syncMapToggles(){
+  for(const [id,on] of [['heatToggle',showHeat],['labelsToggle',showLabels],['minimapToggle',showMinimap]]){
+    const b=$(id);if(b) b.setAttribute('aria-pressed',String(!!on));
+  }
+  const mini=$('minimap');if(mini) mini.hidden=!showMinimap;
+}
+if($('heatToggle')) $('heatToggle').addEventListener('click',()=>{showHeat=!showHeat;try{localStorage.setItem('zames-heat',showHeat?'1':'0')}catch(e){}syncMapToggles();requestDraw();showToast(showHeat?'Тепловая карта включена':'Тепловая карта скрыта')});
+if($('labelsToggle')) $('labelsToggle').addEventListener('click',()=>{showLabels=!showLabels;try{localStorage.setItem('zames-labels',showLabels?'1':'0')}catch(e){}syncMapToggles();requestDraw();showToast(showLabels?'Подписи систем включены':'Подписи систем скрыты')});
+if($('minimapToggle')) $('minimapToggle').addEventListener('click',()=>{showMinimap=!showMinimap;try{localStorage.setItem('zames-minimap',showMinimap?'1':'0')}catch(e){}syncMapToggles();requestDraw()});
+if($('minimap')) $('minimap').addEventListener('click',e=>{
+  if(!sys.size) return;
+  const r=e.currentTarget.getBoundingClientRect(),mx=(e.clientX-r.left)/r.width,my=(e.clientY-r.top)/r.height;
+  const b=mapBounds,spanX=b.maxX-b.minX||1,spanY=b.maxY-b.minY||1;
+  const wx=b.minX+clamp(mx,0,1)*spanX,wy=b.minY+clamp(my,0,1)*spanY;
+  const w=cv.clientWidth,h=cv.clientHeight;
+  animateView({k:view.k,x:w/2-wx*view.k,y:h/2-wy*view.k});
+});
+syncMapToggles();
 
 const pts=new Map();
 let dragMoved=false,downAt=null,lastW=0,lastH=0;
@@ -3837,12 +4042,12 @@ window.addEventListener('resize',()=>{onResize();syncTopbarHeight();if(filterOpe
 syncTopbarHeight();
 if(window.ResizeObserver) new ResizeObserver(syncTopbarHeight).observe(document.querySelector('.topbar'));
 
-let sse=null,sseLive=false,sseTs=null,sseRetry=null;
+let sse=null,sseLive=false,sseTs=null,sseRetry=null,sseFails=0;
 function startStream(){
   if(!(st.me&&st.me.logged_in&&st.me.full_access)) return;
   if(sse||!window.EventSource) return;
   try{sse=new EventSource('api/stream')}catch(e){sse=null;return}
-  sse.onopen=()=>{sseLive=true;updateFeed()};
+  sse.onopen=()=>{sseFails=0;sseLive=true;updateFeed()};
   sse.onmessage=e=>{
     let d=null;try{d=JSON.parse(e.data)}catch(err){}
     if(!d||d.ts==null) return;
@@ -3852,10 +4057,12 @@ function startStream(){
     if(!loadBusy) load();
   };
   sse.onerror=()=>{
-    sseLive=false;
+    sseLive=false;updateFeed();
     if(sse){try{sse.close()}catch(e){} sse=null}
     clearTimeout(sseRetry);
-    sseRetry=setTimeout(startStream,30000);
+    const delay=Math.min(60000,5000*Math.pow(2,Math.min(sseFails,4)));
+    sseFails++;
+    sseRetry=setTimeout(startStream,delay);
   };
 }
 function saveFeedCache(feed){
@@ -3900,6 +4107,12 @@ async function load(){
     const rf=await fetch('api/fights',{cache:'no-store'});
     if(!rf.ok) throw new Error('fights '+rf.status);
     const fights=await rf.json(),prev=st;
+    const eventKeys=data=>new Set([...(data.active||[]),...(data.gangs||[]),...(data.camps||[])].map(o=>eventKind(o)+':'+(+o.system_id||0)));
+    if(prev.loaded&&feedMode==='active'){
+      const oldKeys=eventKeys(prev),fresh=eventKeys(fights);
+      let added=0;for(const k of fresh) if(!oldKeys.has(k)) added++;
+      newEventsCount=added?Math.max(newEventsCount,added):newEventsCount;
+    }
     const hadCache=!!(prev.cached&&prev.loaded);
     const freshEmpty=!(Array.isArray(fights.active)&&fights.active.length)&&!(Array.isArray(fights.gangs)&&fights.gangs.length);
     if(hadCache&&!fights.feed_ok&&freshEmpty){
@@ -3919,7 +4132,7 @@ async function load(){
     }
     renderAuth();updateFeed();renderFeedError();panel();requestDraw();
     if(statusPopEl&&!statusPopEl.hidden) loadStatus(false);
-    openPendingShare();
+    if(savedReportId) loadSavedReport();else openPendingShare();
     if(!$('helpModal').hidden) renderHelp();
   }catch(e){
     st.error=true;updateFeed();
@@ -3946,6 +4159,8 @@ syncBrMode();
 setFilterOpen(filterOpen,false,false);
 applyTheme(initialTheme);
 syncCalm();
+syncSettings();
+loadMeta();
 load();
 syncNewsTabs();
 renderPresets();

@@ -1,9 +1,15 @@
 {
-  "name": "Zames",
-  "short_name": "Zames",
+  "name": "Замес — карта боёв EVE Online",
+  "short_name": "Замес",
+  "description": "Мониторинг крупных боёв, гангов и кемпов New Eden",
+  "lang": "ru",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#0a101c",
-  "theme_color": "#0a101c",
-  "icons": [{"src": "/favicon.ico", "sizes": "any", "type": "image/x-icon"}]
+  "background_color": "#071320",
+  "theme_color": "#071320",
+  "icons": [
+    {"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
+    {"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable"}
+  ]
 }
