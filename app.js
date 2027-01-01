@@ -638,6 +638,8 @@ var EN_TEXT={
 "в battle report доступны png и jpeg карточки отчёта, печать, html, csv, json и копирование ссылки или брифинга fc. экспорт рисуется локально в браузере, без внешних сервисов.":"in the battle report you can export PNG and JPEG report cards, print, HTML, CSV, JSON, and copy the link or FC briefing. Export is rendered locally in the browser without external services.",
 "сводка, события, цены plex и large skill injector из esi, статус tranquility, ущерб за час, топ альянсов, новости eve online и ваша система.":"summary, events, PLEX and Large Skill Injector prices from ESI, Tranquility status, hourly damage, top alliances, EVE Online news and your system.",
 "ничего не найдено. попробуйте «фильтр», «отчёт», «карта» или «уведомления».":"nothing found. Try «filter», «report», «map» or «notifications».",
+"2.5 — подробные карточки и карта":"2.5 — Richer cards and map",
+"в карточках и на карте видны участники боя — альянсы и корпорации со ссылками на zkillboard; добавлены детали системы: секьюрити, регион, расстояние в прыжках и класс червоточины; к системе ведут прямые ссылки на zkillboard и dotlan; последние киллы системы открываются прямо из карточек боёв, как и из карточки на карте.":"cards and the map now show the fight's participants — alliances and corporations with zKillboard links; system details were added: security, region, jump distance and wormhole class; direct zKillboard and Dotlan links lead to the system; the system's latest kills can be opened right from fight cards, as from the map card.",
 "2.4 — отзывчивые фильтры и порядок в шапке":"2.4 — Responsive filters and a tidy header",
 "кнопки типа, секьюрити и сброса точки отсчёта в фильтре снова реагируют на нажатие; в разделе дополнительных условий видно, сколько условий включено; переключатель new eden / wormholes переехал к названию, а действия и иконки в шапке выстроены по смыслу.":"the Type, Security and origin-reset buttons in the filter respond to clicks again; the advanced section shows how many conditions are active; the New Eden / Wormholes switch moved next to the title, and the header actions and icons are ordered meaningfully.",
 "2.3 — постоянный адрес страницы":"2.3 — Stable page address",
@@ -1978,6 +1980,10 @@ function jumpPill(id){
 }
 function fcRow(o,kind){
   const parts=[jumpPill(o.system_id)];
+  if(isWhSystem(o.system_id)){
+    const s=info(o.system_id),cls=whClassOf(s.region,s.name);
+    if(cls) parts.push(`<span class="fc-pill fc-wh" title="${esc(whClassTip(cls))}">${esc(cls)}</span>`);
+  }
   if(kind==='g'){
     const path=gangPath(o.trail),jumps=Math.max(0,path.length-1);
     if(jumps>0) parts.push(`<span class="fc-pill fc-route" title="Длина пути ганга по вратам">путь ${jumps} ${plural(jumps,'прыжок','прыжка','прыжков')}</span>`);
@@ -2278,7 +2284,7 @@ async function exportEvent(id,kind,mode){
   if(mode==='json') showToast(downloadJson(`zames-${kind}-${safe}.json`,exportData(o,kind))?'JSON скачан':'Не удалось скачать JSON');
   else showToast(await copyText(reportText(o,kind))?'Отчёт скопирован в буфер':'Не удалось скопировать отчёт');
 }
-const killCache=new Map(),killBusy=new Map();
+const killCache=new Map(),killBusy=new Set();
 function killsHtml(items){
   if(!items||!items.length) return '<span class="kill-empty">За последние часы киллов нет.</span>';
   return items.map(k=>{
@@ -2287,22 +2293,27 @@ function killsHtml(items){
     return `<a class="kill-row" href="${esc(k.url||'')}" target="_blank" rel="noopener noreferrer" title="Открыть килл на zKillboard">${icon}<span class="kill-main"><b>${esc(k.ship||'?')}</b><span class="kill-sub">${esc(victim)}</span></span><span class="kill-meta"><b>${isk(k.isk)} ISK</b><span>${+k.attacker_count||0} атак. · ${relAgo(k.age)}</span></span></a>`;
   }).join('');
 }
-function loadPopupKills(id){
-  id=+id||0;const wrap=$('popKills'),body=$('popKillsBody');if(!wrap||!body||+wrap.dataset.killsFor!==id) return;
+function killsBlockHtml(id){
+  id=+id||0;
+  return `<div class="kill-feed" data-kills="${id}"><div class="kill-head"><b>Последние киллы системы</b><a href="${zkUrl(id)}" target="_blank" rel="noopener noreferrer">все на zKillboard ↗</a></div><div class="kill-body" data-kills-body><span class="kill-empty">Загружаю последние киллы…</span></div></div>`;
+}
+function loadKillsBlock(block){
+  if(!block) return;
+  const id=+block.dataset.kills||0,body=block.querySelector('[data-kills-body]');
+  if(!id||!body) return;
+  const apply=items=>document.querySelectorAll(`.kill-feed[data-kills="${id}"] [data-kills-body]`).forEach(b=>b.innerHTML=killsHtml(items));
   const c=killCache.get(id);
-  if(c){body.innerHTML=killsHtml(c.items);if(Date.now()-c.at<30000) return}
-  if(killBusy.get(id)) return;
+  if(c){apply(c.items);if(Date.now()-c.at<30000) return}
+  if(killBusy.has(id)) return;
   if(!c) body.innerHTML='<span class="kill-empty">Загружаю последние киллы…</span>';
-  killBusy.set(id,true);
+  killBusy.add(id);
   fetch('/api/system-kills?system='+encodeURIComponent(id),{cache:'no-store'})
     .then(r=>{if(!r.ok) throw new Error('kills '+r.status);return r.json()})
-    .then(d=>{
-      const items=Array.isArray(d.items)?d.items:[];killCache.set(id,{at:Date.now(),items});
-      const b=$('popKillsBody');if(mapPopId===id&&b) b.innerHTML=killsHtml(items);
-    })
-    .catch(()=>{const b=$('popKillsBody');if(mapPopId===id&&b&&!c) b.innerHTML='<span class="kill-empty">Лента киллов недоступна.</span>'})
+    .then(d=>{const items=Array.isArray(d.items)?d.items:[];killCache.set(id,{at:Date.now(),items});apply(items)})
+    .catch(()=>{if(!c&&body.isConnected) body.innerHTML='<span class="kill-empty">Лента киллов недоступна.</span>'})
     .finally(()=>killBusy.delete(id));
 }
+function hydrateKills(root){if(!root||!root.querySelectorAll) return;root.querySelectorAll('.kill-feed[data-kills]').forEach(loadKillsBlock)}
 function shipHtml(list){
   if(!list||!list.length) return '<span class="ship-empty">нет данных</span>';
   return list.map(t=>`<button type="button" class="ship-row" data-filter-ship="${esc(t.name)}" title="Показать события с кораблём ${esc(t.name)}"><img class="ship-ico" src="https://images.evetech.net/types/${+t.id}/icon?size=32" width="22" height="22" loading="lazy" alt="" referrerpolicy="no-referrer"><span class="ship-name" title="${esc(t.name)}">${esc(t.name)}</span><span class="ship-n">×${+t.n}</span></button>`).join('');
@@ -3216,9 +3227,35 @@ function campCompositionHtml(o){
     </div>
   </div>`;
 }
+function partyChips(list,kind){
+  const seen=new Set(),out=[];
+  for(const it of list||[]){
+    const n=String((it&&it.name)||'').trim();
+    if(!n||n==='…'||seen.has(n.toLowerCase())) continue;
+    seen.add(n.toLowerCase());
+    if(kind==='ally') out.push(`<button type="button" class="party-chip ally" data-filter-ally="${esc(n)}" title="Показать события с альянсом ${esc(n)}">${esc(n)}</button>`);
+    else out.push(brCorpLink(n,it&&it.id,'party-chip corp'));
+  }
+  return out;
+}
+function participantsHtml(o){
+  const allies=partyChips(eventAlliances(o),'ally'),corps=partyChips(eventCorps(o),'corp');
+  if(!allies.length&&!corps.length) return '';
+  const chips=list=>list.length?list.slice(0,8).join('')+(list.length>8?`<span class="party-more">+${list.length-8}</span>`:''):'<span class="party-empty">нет данных</span>';
+  return `<div class="card-parties"><div class="party-row"><span class="party-label">Альянсы</span><span class="party-chips">${chips(allies)}</span></div><div class="party-row"><span class="party-label">Корпорации</span><span class="party-chips">${chips(corps)}</span></div></div>`;
+}
+function systemDetailHtml(sid){
+  sid=+sid||0;const s=info(sid);
+  const bits=[`<span class="sys-sec ${secClass(s.sec)}">${secText(s.sec)}</span>`];
+  if(s.region) bits.push(esc(s.region));
+  if(isWhSystem(sid)){const cls=whClassOf(s.region,s.name);if(cls) bits.push(`<span class="sys-wh" title="${esc(whClassTip(cls))}">${esc(cls)}</span>`)}
+  const jd=jumpsText(sid);
+  if(jd!=null) bits.push(jd===0?'<b>вы здесь</b>':`<b>${jd}</b> ${plural(jd,'прыжок','прыжка','прыжков')} от вас`);
+  return bits.join(' · ');
+}
 function detailHtml(o,cardKind,opts){
   opts=opts||{};
-  const url=zkUrl(+o.system_id||0);
+  const sid=+o.system_id||0,url=zkUrl(sid);
   const isGang=cardKind==='g',isCamp=cardKind==='c';
   const rows=[],row=(label,value)=>`<div class="detail-row"><span class="detail-label">${label}</span><span class="detail-value">${value}</span></div>`;
   if(isCamp){
@@ -3230,19 +3267,22 @@ function detailHtml(o,cardKind,opts){
     const bars=o.bars||[],recent5=lastBarsSum(bars,5),prev5=lastBarsSum(bars,5,5);
     rows.push(row('Активность',`<b>${recent5}</b> ${plural(recent5,'потеря','потери','потерь')} за 5 мин · <b>${recent5+prev5}</b> за 10 мин · идёт ${durText(o.minutes)}`));
   }
-  const rt=battleRoute(o.system_id);
+  const rt=battleRoute(sid);
   if(rt&&rt.jumps>0) rows.push(row('Маршрут',`<b>${rt.jumps}</b> ${plural(rt.jumps,'прыжок','прыжка','прыжков')} ${routeFromText(rt.from)} · <a href="${esc(dotlanRouteUrl(rt.from,rt.to))}" target="_blank" rel="noopener noreferrer">Dotlan ↗</a><br><span class="route-mini">${esc(routeText(rt.path))}</span>`));
   else if(rt) rows.push(row('Маршрут',`<b>вы здесь</b> · ${routeFromText(rt.from)}`));
+  rows.push(row('Система',systemDetailHtml(sid)));
   if(o.ended) rows.push(row('Завершён',esc(relAgo(Date.now()/1000-(+o.ended||0)))));
   const report=isCamp?campCompositionHtml(o):battleReport(o);
-  const sid=+o.system_id||0,src=routeSource(),rtBtn=src&&src!==sid?`<button type="button" class="ghost-btn card-route" data-map-route="${sid}" aria-pressed="${routeTo===sid}">${routeTo===sid?'Скрыть маршрут':'Маршрут на карте'}</button>`:'';
+  const parties=isCamp?'':participantsHtml(o);
+  const src=routeSource(),rtBtn=src&&src!==sid?`<button type="button" class="ghost-btn card-route" data-map-route="${sid}" aria-pressed="${routeTo===sid}">${routeTo===sid?'Скрыть маршрут':'Маршрут на карте'}</button>`:'';
   const mapBtn=opts.popup?'':`<button type="button" class="ghost-btn card-onmap" data-focus-map="${sid}" title="Показать систему на карте">На карте</button>`;
   const watchBtn=`<button type="button" class="ghost-btn card-watch" data-watch-system="${sid}">${watchedSystems.has(sid)?'Не следить':'Следить'}</button>`;
-  const hint=opts.popup?'':'<span class="card-hint">клик по стороне или кораблю — фильтр</span>';
-  return `${report}${rows.length?`<div class="card-detail">${rows.join('')}</div>`:''}<div class="card-links"><a class="zk-link" href="${url}" target="_blank" rel="noopener noreferrer">zKillboard ↗</a><button type="button" class="ghost-btn card-share" data-share-system="${sid}">Поделиться</button>${mapBtn}${watchBtn}${rtBtn}${hint}</div>`;
+  const hint=opts.popup?'':'<span class="card-hint">клик по стороне, альянсу или кораблю — фильтр</span>';
+  const dotlan=`<a class="zk-link" href="https://evemaps.dotlan.net/system/${encodeURIComponent(info(sid).name||String(sid))}" target="_blank" rel="noopener noreferrer" title="Открыть ${esc(info(sid).name)} на Dotlan">Dotlan ↗</a>`;
+  return `${report}${rows.length?`<div class="card-detail">${rows.join('')}</div>`:''}${parties}<div class="card-links"><a class="zk-link" href="${url}" target="_blank" rel="noopener noreferrer">zKillboard ↗</a>${dotlan}<button type="button" class="ghost-btn card-share" data-share-system="${sid}">Поделиться</button>${mapBtn}${watchBtn}${rtBtn}${hint}</div>`;
 }
 function cardMore(o,cardKind){
-  return `<div class="card-more"><div class="card-more-in">${detailHtml(o,cardKind)}</div></div>`;
+  return `<div class="card-more"><div class="card-more-in">${detailHtml(o,cardKind)}${killsBlockHtml(+o.system_id||0)}</div></div>`;
 }
 function cardSideChips(o){
   const sides=((o.ships||{}).battle_sides||[]);
@@ -3596,6 +3636,7 @@ function panel(){
   const scrollTop=list.scrollTop;
   list.innerHTML=html;
   applySparks(list);
+  list.querySelectorAll('.card.is-open').forEach(hydrateKills);
   const cards=[...list.querySelectorAll('.card')],keys=new Set();
   let freshIdx=0;
   for(const el of cards){
@@ -4387,6 +4428,7 @@ function renderHelp(){
   const r=st.rule||[10,20],gr=st.gang_rule||[3,40],win=st.window||15,gwin=st.gang_window||30;
   const box=$('helpBox');if(!box) return;
   const versions=[
+    ['2.5 — Подробные карточки и карта','В карточках и на карте видны участники боя — альянсы и корпорации со ссылками на zKillboard; добавлены детали системы: секьюрити, регион, расстояние в прыжках и класс червоточины; к системе ведут прямые ссылки на zKillboard и Dotlan; последние киллы системы открываются прямо из карточек боёв, как и из карточки на карте.'],
     ['2.4 — Отзывчивые фильтры и порядок в шапке','Кнопки типа, секьюрити и сброса точки отсчёта в фильтре снова реагируют на нажатие; в разделе дополнительных условий видно, сколько условий включено; переключатель New Eden / Wormholes переехал к названию, а действия и иконки в шапке выстроены по смыслу.'],
     ['2.3 — Постоянный адрес страницы','Работа с лентой, картой и фильтрами больше не переписывает адрес в браузере: ссылка остаётся той же; отдельный адрес получают только отчёты, открываемые в новой вкладке.'],
     ['2.2 — Доступность и наблюдаемость','Окно ввода пароля DarkSide управляется с клавиатуры — фокус остаётся внутри окна; в служебных метриках /metrics виден счётчик событий аудита.'],
@@ -4405,7 +4447,7 @@ function renderHelp(){
   box.innerHTML=`
   <div class="help-intro">
     <div>
-      <span class="help-version">Версия ${esc((meta&&meta.version)||'2.4')}</span>
+      <span class="help-version">Версия ${esc((meta&&meta.version)||'2.5')}</span>
       <p>Короткая карта возможностей: что означают события и как работать с картой, лентой, фильтрами и Battle report.</p>
     </div>
     <div class="help-actions"><button type="button" class="ghost-btn tour-start" id="tourStart">Начать обучение</button></div>
@@ -4501,7 +4543,7 @@ function syncSettings(){
     n.textContent='Уведомления: '+sup;
     n.disabled=!('Notification' in window)||Notification.permission==='denied';
   }
-  const v=$('settingsVersion');if(v) v.textContent=meta?('Версия '+(meta.version||'2.4')):'Версия 2.4';
+  const v=$('settingsVersion');if(v) v.textContent=meta?('Версия '+(meta.version||'2.5')):'Версия 2.5';
 }
 function setSettings(open){
   const modal=$('settingsModal'),back=$('settingsBackdrop'),btn=$('settingsBtn');
@@ -5223,10 +5265,11 @@ function mapPopContent(id){
   if(ev&&heat) body+=`<p class="map-pop-note">Потерь за ${periodShort(adv.heat)}: <b>${heat[1]}</b>.</p>`;
   const rt=battleRoute(id);
   const routeBtn=rt&&rt.jumps>0?`<a class="map-pop-btn" href="${esc(dotlanRouteUrl(rt.from,rt.to))}" target="_blank" rel="noopener noreferrer">Маршрут · ${rt.jumps} ${plural(rt.jumps,'прыжок','прыжка','прыжков')} ↗</a>`:'';
+  const dotlanSys=`<a class="map-pop-btn" href="https://evemaps.dotlan.net/system/${encodeURIComponent(s.name||String(id))}" target="_blank" rel="noopener noreferrer">Dotlan ↗</a>`;
   const actions=ev
     ?`<div class="map-pop-actions"><button type="button" class="map-pop-btn primary" data-pop-feed="${id}">Показать в ленте</button>${routeBtn}</div>`
-    :`<div class="map-pop-actions"><a class="map-pop-btn" href="${zkUrl(id)}" target="_blank" rel="noopener noreferrer">zKillboard ↗</a><button type="button" class="map-pop-btn" data-share-system="${id}">Поделиться</button>${routeBtn}</div>`;
-  const kills=`<div class="kill-feed" id="popKills" data-kills-for="${id}"><div class="kill-head"><b>Последние киллы системы</b><a href="${zkUrl(id)}" target="_blank" rel="noopener noreferrer">все на zKillboard ↗</a></div><div class="kill-body" id="popKillsBody"><span class="kill-empty">Загружаю последние киллы…</span></div></div>`;
+    :`<div class="map-pop-actions"><a class="map-pop-btn" href="${zkUrl(id)}" target="_blank" rel="noopener noreferrer">zKillboard ↗</a>${dotlanSys}<button type="button" class="map-pop-btn" data-share-system="${id}">Поделиться</button>${routeBtn}</div>`;
+  const kills=killsBlockHtml(id);
   const head=ev?cardHeadHtml(ev,id,kind,{popup:true}):`<div class="card-head map-pop-head"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><b class="card-name">${esc(s.name)}</b><span class="card-region">${esc(s.region||'')}</span><button type="button" class="map-pop-close" data-pop-close aria-label="Закрыть карточку" title="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button></div>`;
   return `${head}${body}${actions}${kills}`;
 }
@@ -5248,7 +5291,7 @@ function openMapPop(id,x,y){
   mapPopId=+id;
   if(Number.isFinite(x)&&Number.isFinite(y)) mapPopAt={x,y};
   mapPop.innerHTML=html;mapPop.hidden=false;applySparks(mapPop);
-  loadPopupKills(id);
+  hydrateKills(mapPop);
   renderMapPopPos();
   try{mapPop.focus({preventScroll:true})}catch(e){}
 }
@@ -5257,7 +5300,7 @@ function renderMapPop(){
   const html=mapPopContent(mapPopId);
   if(!html){closeMapPop();return}
   const top=mapPop.scrollTop;
-  mapPop.innerHTML=html;applySparks(mapPop);loadPopupKills(mapPopId);renderMapPopPos();mapPop.scrollTop=top;
+  mapPop.innerHTML=html;applySparks(mapPop);hydrateKills(mapPop);renderMapPopPos();mapPop.scrollTop=top;
 }
 function closeMapPop(){
   const had=!mapPop.hidden;
@@ -5325,7 +5368,7 @@ function toggleCard(el){
     c.classList.toggle('is-selected',on);
     c.setAttribute('aria-pressed',String(on));
   });
-  if(willOpen) scrollCardIntoView(el,'nearest');
+  if(willOpen){scrollCardIntoView(el,'nearest');hydrateKills(el)}
   flyTo(id);requestDraw();
 }
 function mapCardFor(id){
@@ -5366,6 +5409,7 @@ function selectCard(id,more,block){
     });
     card.classList.add('is-open');card.setAttribute('aria-expanded','true');expandedKey=card.dataset.key;
     scrollCardIntoView(card,block||'nearest');
+    hydrateKills(card);
   }
 }
 function hasFeedEvent(list,id){

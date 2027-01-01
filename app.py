@@ -9,7 +9,7 @@ from urllib.parse import urlencode, urljoin, urlparse, parse_qs
 FEED = "https://r2z2.zkillboard.com/ephemeral"
 ESI = "https://esi.evetech.net"
 CONTACT = os.getenv("CONTACT", "no-contact").strip() or "no-contact"
-APP_VERSION = os.getenv("APP_VERSION", "2.4").strip() or "2.4"
+APP_VERSION = os.getenv("APP_VERSION", "2.5").strip() or "2.5"
 UA = f"zames/{APP_VERSION} (+https://github.com/Hijackery/zames; {CONTACT})"
 SDE = "https://sde.evetech.net/tranquility/latest/"
 WINDOW = int(os.getenv("FIGHT_WINDOW", 15 * 60))
@@ -106,6 +106,11 @@ EVE_CLIENT_SECRET = os.getenv("EVE_CLIENT_SECRET", "").strip()
 EVE_REDIRECT_URI = os.getenv("EVE_REDIRECT_URI", "").strip()
 PUBLIC_URL = os.getenv("PUBLIC_URL", "").strip().rstrip("/")
 APP_CHANGELOG = [
+    {"version": "2.5", "title": "Подробные карточки и карта",
+     "items": ["В карточках и на карте видны участники боя — альянсы и корпорации со ссылками на zKillboard",
+               "Добавлены детали системы: секьюрити, регион, расстояние в прыжках и класс червоточины",
+               "К системе ведут прямые ссылки на zKillboard и Dotlan",
+               "Последние киллы системы можно открыть прямо из карточек боёв, как и из карточки на карте"]},
     {"version": "2.4", "title": "Отзывчивые фильтры и порядок в шапке",
      "items": ["Кнопки типа, секьюрити и сброса точки отсчёта в фильтре снова реагируют на нажатие",
                "В разделе дополнительных условий видно, сколько условий включено",

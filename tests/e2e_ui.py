@@ -321,6 +321,13 @@ def main():
             assert "Alpha" not in card.locator(".card-fc").inner_text()
             assert "АЛЬЯНСЫ" not in card.locator(".card-detail").inner_text().upper()
             assert "флот в киллмейлах" in card.inner_text().lower()
+            parties = card.locator(".card-parties").inner_text().upper()
+            assert "АЛЬЯНСЫ" in parties and "КОРПОРАЦИИ" in parties
+            assert card.locator(".card-parties .party-chip").count() >= 1
+            assert "СИСТЕМА" in card.locator(".card-detail").inner_text().upper()
+            assert card.locator('.card-links a[href*="evemaps.dotlan.net/system/Jita"]').count() == 1
+            card.locator(".card-more .kill-feed[data-kills] .kill-row").first.wait_for()
+            assert card.locator('.card-more a.kill-row[href*="zkillboard.com/kill/123"]').count() >= 1
             with page.expect_popup() as popup_info:
                 card.locator('[data-br-open]').click()
             popup = popup_info.value
@@ -458,7 +465,7 @@ def main():
             page.evaluate("openMapPop(30000142, 140, 140)")
             assert page.url == url_before_filters
             page.wait_for_selector("#mapPop:not([hidden])")
-            page.wait_for_selector("#popKillsBody .kill-row")
+            page.wait_for_selector("#mapPop .kill-feed[data-kills] .kill-row")
             assert "последние киллы системы" in page.locator("#mapPop").inner_text().lower()
             assert "Rifter" in page.locator("#mapPop").inner_text()
             assert page.evaluate("document.activeElement.id") == "mapPop"
@@ -481,6 +488,7 @@ def main():
             page.wait_for_selector("#mapPop:not([hidden])")
             page.locator('#mapPop [data-br-tab="corps"]').click()
             assert "Dotlan" in page.locator("#mapPop").inner_text()
+            assert page.locator("#mapPop a[href*='evemaps.dotlan.net/system/Jita']").count() >= 1
             assert page.evaluate("document.activeElement.dataset.brTab") == "corps"
             assert page.url == url_before_filters
             page.keyboard.press("Escape")
