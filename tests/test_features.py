@@ -1564,7 +1564,7 @@ class AccessGateTests(unittest.TestCase):
 
 
 class StaticUiContractTests(unittest.TestCase):
-    def test_filter_changes_do_not_rewrite_url(self):
+    def test_feed_interactions_keep_url_unchanged(self):
         root = Path(__file__).resolve().parent.parent
         js = (root / "app.js").read_text(encoding="utf-8")
 
@@ -1601,27 +1601,24 @@ class StaticUiContractTests(unittest.TestCase):
             "if(fCapitalEl) fCapitalEl.addEventListener",
             "if(fCorpEl) fCorpEl.addEventListener",
             "if($('useMe')) $('useMe').addEventListener",
+            "document.querySelectorAll('[data-feed-mode]').forEach",
+            "if(statsPeriodEl) statsPeriodEl.addEventListener",
         )
         for marker in markers:
-            self.assertNotIn("syncUrl", call(marker), marker)
+            body = call(marker)
+            for token in ("history.replaceState", "history.pushState", "location.hash", "location.pathname"):
+                self.assertNotIn(token, body, marker)
 
-        blocks = (
-            ("function applyRadius(){", "function clearFilter(){"),
-            ("function clearFilter(){", "function syncUrl(){"),
-            ("function pickOrigin(id){", "function pickSuggestion(it){"),
-            ("function applyFilterState(f){", "function applyPreset(index){"),
-            ("function applyPreset(index){", "function deletePreset(index){"),
-            ("function applyQuickFilter(type,value){", "function showEventOnMap(id){"),
-        )
-        for start_marker, end_marker in blocks:
-            start = js.index(start_marker)
-            end = js.index(end_marker, start)
-            self.assertNotIn("syncUrl", js[start:end], start_marker)
-
-        self.assertIn("function syncUrl(){", js)
-        self.assertIn("q.set('nd','1')", js)
-        self.assertIn("history.replaceState", js)
-        self.assertIn("syncUrl();panel();requestDraw();", js)
+        # Адрес страницы не переписывается нигде на клиенте.
+        for token in ("history.replaceState", "history.pushState", "location.hash="):
+            self.assertNotIn(token, js)
+        # Параметры в ссылке по-прежнему читаются при открытии (deep links).
+        self.assertIn("function applyUrlState(){", js)
+        self.assertIn("initialParams", js)
+        # Свой адрес получают только отчёты, открываемые в новой вкладке.
+        self.assertIn("function battleReportUrl", js)
+        self.assertIn("window.open(battleReportUrl(id,kind),'_blank')", js)
+        self.assertIn("u.searchParams.delete('login')", js)
 
     def test_ui_has_dark_side_toggle_battle_sides_and_map_popup(self):
         root = Path(__file__).resolve().parent.parent
@@ -1649,7 +1646,7 @@ class StaticUiContractTests(unittest.TestCase):
                        "Скрыть события альянса DarkSide"):
             self.assertIn(needle, html)
         for needle in ("function battleReport", "function mapPopContent",
-                       "q.set('nd','1')", "battle_sides", "history.replaceState",
+                       "function applyUrlState", "battle_sides", "initialParams",
                        "data-br-tab", "Корпорации", "renderMapTable",
                        "alliance_profiles", "br-est", "logoutBtn", "access-badge", "statsUnlock",
                        "X-CSRF-Token", "setReportTab", "api/news", "renderTicker",
@@ -1682,7 +1679,7 @@ class StaticUiContractTests(unittest.TestCase):
                        "pilots_lost",
                        "zames-ticker-cats-v1", "Рекорд", "Альянсы", "cat:'news'",
                        "function syncCapitals", "function capitalInfo", "function eventCapCount",
-                       "adv.capital", "q.set('cap','1')", "data-cap-filter", "data-filter-ally",
+                       "adv.capital", "data-cap-filter", "data-filter-ally",
                        "data-filter-ship", "data-focus-map", "function cardKindTag",
                        "function cardHeadHtml", "function eventCardHtml",
                        "function applyQuickFilter", "function showEventOnMap",

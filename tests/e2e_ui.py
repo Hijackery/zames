@@ -309,6 +309,7 @@ def main():
             assert page.locator('#ticker a[href*="zkillboard.com/system/30000142"]').count() >= 1
             assert page.locator(".ticker-track").evaluate("el => el.style.animationDuration") != ""
 
+            url_before_feed = page.url
             card = page.locator("#list .card").first
             assert card.locator(".card-sub .card-side").count() == 3
             card.click()
@@ -330,6 +331,11 @@ def main():
             assert popup.title().startswith('Battle report')
             assert 'br=1' in popup.url
             popup.wait_for_selector('.br-team')
+            report_url = popup.url
+            popup.locator('[data-br-tab]').nth(2).click()
+            popup.wait_for_timeout(120)
+            assert popup.url == report_url
+            popup.locator('[data-br-tab]').nth(0).click()
             assert popup.locator('.br-team-name a[href*="zkillboard.com/alliance/"]').count() >= 1
             assert popup.locator('.br-pilot-name[href*="zkillboard.com/character/"]').count() >= 1
             assert popup.locator('.br-pilot-ship-name[href*="zkillboard.com/ship/"]').count() >= 1
@@ -349,6 +355,7 @@ def main():
             assert dl.suggested_filename.endswith('.jpg')
             assert Path(dl.path()).read_bytes()[:3] == b'\xff\xd8\xff'
             popup.close()
+            assert page.url == url_before_feed
             card.locator('[data-br-tab="losses"]').click()
             assert "потеряно" in card.inner_text()
             card.locator('[data-br-tab="corps"]').click()
@@ -416,8 +423,10 @@ def main():
             assert page.locator("#list .card").count() == 1
             assert "завершён" in page.locator("#list").inner_text().lower()
             assert page.locator("#historyCount").inner_text() == "1"
+            assert page.url == url_before_filters
             page.locator('[data-feed-mode="active"]').click()
             page.wait_for_selector("#list .card")
+            assert page.url == url_before_filters
             camp_card = page.locator("#list .card.camp").first
             camp_card.locator(".card-meta").click()
             page.wait_for_timeout(300)
@@ -430,9 +439,12 @@ def main():
             assert camp_card.locator('a.camp-victim[href*="zkillboard.com/kill/555"]').count() == 1
             camp_card.locator(".card-meta").click()
             page.wait_for_timeout(150)
+            assert page.url == url_before_filters
 
             page.evaluate("pickOrigin(30000142)")
+            assert page.url == url_before_filters
             page.evaluate("openMapPop(30000142, 140, 140)")
+            assert page.url == url_before_filters
             page.wait_for_selector("#mapPop:not([hidden])")
             page.wait_for_selector("#popKillsBody .kill-row")
             assert "последние киллы системы" in page.locator("#mapPop").inner_text().lower()
@@ -440,8 +452,10 @@ def main():
             assert page.evaluate("document.activeElement.id") == "mapPop"
             page.locator("#mapPop [data-share-system]").click()
             page.wait_for_selector("#toast:not([hidden])")
+            assert page.url == url_before_filters
             page.keyboard.press("Escape")
             assert page.locator("#mapPop").is_hidden()
+            assert page.url == url_before_filters
             assert page.evaluate("gangPath([30000142,30000144])") == [30000142, 30004444, 30000144]
             assert "2</b> прыжка по вратам" in page.evaluate("detailHtml(st.gangs[0],'g')")
             page.evaluate("openMapPop(30000144, 140, 140)")
@@ -456,6 +470,7 @@ def main():
             page.locator('#mapPop [data-br-tab="corps"]').click()
             assert "Dotlan" in page.locator("#mapPop").inner_text()
             assert page.evaluate("document.activeElement.dataset.brTab") == "corps"
+            assert page.url == url_before_filters
             page.keyboard.press("Escape")
             assert page.locator("#mapPop").is_hidden()
             assert page.evaluate("document.activeElement.id") == "map"
@@ -463,6 +478,7 @@ def main():
             page.locator('[data-feed-mode="history"]').click()
             page.wait_for_timeout(150)
             assert page.locator("#list .card").count() == 1
+            assert page.url == url_before_filters
             pos = page.evaluate("""() => {
                 const s = sys.get(30000142), r = cv.getBoundingClientRect();
                 return {x: r.left + view.x + s.x * view.k, y: r.top + view.y + s.y * view.k};
@@ -473,15 +489,19 @@ def main():
             assert page.locator("#mapPop").is_visible()
             assert page.locator('#list .card.is-open[data-id="30000142"]').evaluate(
                 "el => el.classList.contains('is-selected')")
+            assert page.url == url_before_filters
             page.keyboard.press("Escape")
+            assert page.url == url_before_filters
 
             page.goto(base + "?k=fight", wait_until="networkidle")
             page.wait_for_selector("#filterPanel")
             assert page.locator("#filterPanel").is_visible()
             assert page.evaluate("document.activeElement.id") != "filterClose"
+            assert "k=fight" in page.url
 
             page.goto(base + "?s=30000142&share=1", wait_until="networkidle")
             page.wait_for_selector("#list .card.is-open")
+            assert "s=30000142" in page.url and "share=1" in page.url
             assert "30000142" in page.evaluate("shareUrl(30000142)") and "share=1" in page.evaluate("shareUrl(30000142)")
 
             whpage = ctx.new_page()

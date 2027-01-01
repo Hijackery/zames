@@ -638,6 +638,8 @@ var EN_TEXT={
 "в battle report доступны png и jpeg карточки отчёта, печать, html, csv, json и копирование ссылки или брифинга fc. экспорт рисуется локально в браузере, без внешних сервисов.":"in the battle report you can export PNG and JPEG report cards, print, HTML, CSV, JSON, and copy the link or FC briefing. Export is rendered locally in the browser without external services.",
 "сводка, события, цены plex и large skill injector из esi, статус tranquility, ущерб за час, топ альянсов, новости eve online и ваша система.":"summary, events, PLEX and Large Skill Injector prices from ESI, Tranquility status, hourly damage, top alliances, EVE Online news and your system.",
 "ничего не найдено. попробуйте «фильтр», «отчёт», «карта» или «уведомления».":"nothing found. Try «filter», «report», «map» or «notifications».",
+"2.3 — постоянный адрес страницы":"2.3 — Stable page address",
+"работа с лентой, картой и фильтрами больше не переписывает адрес в браузере: ссылка остаётся той же; отдельный адрес получают только отчёты, открываемые в новой вкладке.":"working with the feed, map and filters no longer rewrites the browser address: the link stays the same; only reports opened in a new tab get their own address.",
 "2.2 — доступность и наблюдаемость":"2.2 — Accessibility and observability",
 "окно ввода пароля darkside управляется с клавиатуры — фокус остаётся внутри окна; в служебных метриках /metrics виден счётчик событий аудита.":"the DarkSide password prompt is keyboard operable — focus stays inside the window; the service /metrics endpoint now exposes an audit events counter.",
 "2.1 — надёжность ленты и хранения":"2.1 — Feed and storage reliability",
@@ -1218,7 +1220,7 @@ let sugList=[],sugIdx=0,authKey='';
 const POLL_MS=15000,MAP_RETRY_MS=5000,CACHE_KEY='zames-feed-cache-v1',CACHE_MAX_AGE=6*60*60*1000;
 let loadTimer=null,loadBusy=false,retryAt=0,lastOkAt=0;
 let mapTimer=null,mapBusy=false,mapError=false,mapRetryAt=0;
-let urlRestored=false,restoringUrl=false;
+let urlRestored=false;
 
 const params=new URLSearchParams(location.search);
 const loginFlag=params.get('login');
@@ -1229,7 +1231,6 @@ const savedReportId=savedReportMatch?savedReportMatch[1]:null;
 // ?br=1 — приложение открыто как отдельная страница battle report в новой вкладке.
 const brMode=!!savedReportId||(initialParams.br==='1'&&/^\d+$/.test(String(initialParams.s||'')));
 if(brMode) document.title='Battle report';
-if(params.has('login')) history.replaceState(null,'',location.pathname);
 
 function info(id){
   const k=+id,s=sys.get(k);
@@ -2175,6 +2176,7 @@ function battleReportUrl(id,kind){
   u.searchParams.set('cp','1');
   u.searchParams.set('br','1');
   u.searchParams.delete('share');
+  u.searchParams.delete('login');
   return u.toString();
 }
 function openBattleReportTab(id,kind){
@@ -2941,10 +2943,9 @@ function renderBattleReportPage(o){
       <section class="br-tab-panel" data-tab="briefing"><div class="br-briefing-extra">${buildBriefingTab(ev,sides,kl)}</div></section>
     </div>
   </div>`;
-  const activeTab=(()=>{const t=(location.hash.match(/tab=([a-z]+)/)||[])[1];return ['participants','summary','timeline','damage','composition','charts','briefing'].includes(t)?t:'participants'})();
   function showTab(t){stage.querySelectorAll('.br-tab-panel').forEach(p=>{p.hidden=p.dataset.tab!==t});stage.querySelectorAll('[data-br-tab]').forEach(b=>{const on=b.dataset.brTab===t;b.classList.toggle('is-active',on);b.setAttribute('aria-selected',on?'true':'false')});}
-  stage.querySelectorAll('[data-br-tab]').forEach(b=>b.addEventListener('click',()=>{location.hash='tab='+b.dataset.brTab;showTab(b.dataset.brTab);}));
-  showTab(activeTab);
+  stage.querySelectorAll('[data-br-tab]').forEach(b=>b.addEventListener('click',()=>showTab(b.dataset.brTab)));
+  showTab('participants');
   const replay=stage.querySelector('#brReplay');
   const killList=stage.querySelector('#brKillList');
   const replayInfo=stage.querySelector('#brReplayInfo');
@@ -4067,33 +4068,7 @@ function clearFilter(){
   syncAdvInputs();
   updateOriginChip();panel();requestDraw();
 }
-function syncUrl(){
-  if(restoringUrl) return;
-  const q=new URLSearchParams();
-  if(origin) q.set('o',String(origin));
-  if(radius>0) q.set('r',String(radius));
-  if(selected) q.set('s',String(selected));
-  if(!darkExcluded) q.set('nd','1');
-  if(kind!=='all') q.set('k',kind);
-  if(secSet.size) q.set('sec',[...secSet].join(','));
-  if(adv.pilots) q.set('mp',String(adv.pilots));
-  if(adv.kills) q.set('mk',String(adv.kills));
-  if(adv.isk) q.set('mi',String(adv.isk));
-  if((adv.heat||30)!==30) q.set('hr',String(adv.heat));
-  if(adv.region) q.set('rg',adv.region);
-  if(adv.ally.trim()) q.set('al',adv.ally.trim());
-  if(adv.corp.trim()) q.set('cr',adv.corp.trim());
-  if(adv.ship.trim()) q.set('sh',adv.ship.trim());
-  if(adv.capital) q.set('cap','1');
-  if(!showCamps) q.set('cp','0');
-  if(feedMode==='history') q.set('fd','history');
-  if(statsHours!==6) q.set('hp',String(statsHours));
-  if(initialParams.br==='1') q.set('br','1');
-  const qs=q.toString();
-  try{history.replaceState(null,'',location.pathname+(qs?'?'+qs:'')+location.hash)}catch(e){}
-}
 function applyUrlState(){
-  restoringUrl=true;
   if(['active','history'].includes(initialParams.fd)) feedMode=initialParams.fd;
   const hp=parseInt(initialParams.hp,10);if([6,24,168].includes(hp)) statsHours=hp;
   if(['all','fight','gang'].includes(initialParams.k)) kind=initialParams.k;
@@ -4123,10 +4098,9 @@ function applyUrlState(){
   pendingShareTries=0;
   darkExcluded=initialParams.nd!=='1';
   const hasFilters=!!(!darkExcluded||origin||radius>0||(!wormholeMode&&kind!=='all')||secSet.size||adv.pilots||adv.kills||adv.isk||adv.region||adv.ally.trim()||adv.corp.trim()||adv.ship.trim()||adv.capital||!showCamps||adv.heat!==30);
-  restoringUrl=false;
   applyRadius();
   if(hasFilters) setFilterOpen(true,false,false);
-  syncUrl();panel();requestDraw();
+  panel();requestDraw();
   openPendingShare();
 }
 function schedulePendingShare(){
@@ -4313,8 +4287,8 @@ if(whSearchEl){
     if(!b) return;
     e.preventDefault();
     const id=+b.dataset.whFeed;
-    if(focusFeedSystem(id,true,'center')){requestDraw();syncUrl()}
-    else{selected=id;panel();requestDraw();syncUrl()}
+    if(focusFeedSystem(id,true,'center')){requestDraw()}
+    else{selected=id;panel();requestDraw()}
   });
   whStartTimer();
 }
@@ -4396,6 +4370,7 @@ function renderHelp(){
   const r=st.rule||[10,20],gr=st.gang_rule||[3,40],win=st.window||15,gwin=st.gang_window||30;
   const box=$('helpBox');if(!box) return;
   const versions=[
+    ['2.3 — Постоянный адрес страницы','Работа с лентой, картой и фильтрами больше не переписывает адрес в браузере: ссылка остаётся той же; отдельный адрес получают только отчёты, открываемые в новой вкладке.'],
     ['2.2 — Доступность и наблюдаемость','Окно ввода пароля DarkSide управляется с клавиатуры — фокус остаётся внутри окна; в служебных метриках /metrics виден счётчик событий аудита.'],
     ['2.1 — Надёжность ленты и хранения','Лента сама догоняет поток после сбоев и пропусков, карта продолжает обновляться; отчёты выдерживают перезапуск и перегрузку; состояние пишется на диск только при изменениях; версия и история изменений видны в справке.'],
     ['2.0 — Сохранённые отчёты, периоды и настройки','Сохраняемые ссылки Battle report, статистика за 6 ч / 24 ч / 7 дней, панель настроек, миникарта, поиск по справке, PWA-обновление и вебхуки алертов.'],
@@ -4412,7 +4387,7 @@ function renderHelp(){
   box.innerHTML=`
   <div class="help-intro">
     <div>
-      <span class="help-version">Версия ${esc((meta&&meta.version)||'2.2')}</span>
+      <span class="help-version">Версия ${esc((meta&&meta.version)||'2.3')}</span>
       <p>Короткая карта возможностей: что означают события и как работать с картой, лентой, фильтрами и Battle report.</p>
     </div>
     <div class="help-actions"><button type="button" class="ghost-btn tour-start" id="tourStart">Начать обучение</button></div>
@@ -4508,7 +4483,7 @@ function syncSettings(){
     n.textContent='Уведомления: '+sup;
     n.disabled=!('Notification' in window)||Notification.permission==='denied';
   }
-  const v=$('settingsVersion');if(v) v.textContent=meta?('Версия '+(meta.version||'2.2')):'Версия 2.2';
+  const v=$('settingsVersion');if(v) v.textContent=meta?('Версия '+(meta.version||'2.3')):'Версия 2.3';
 }
 function setSettings(open){
   const modal=$('settingsModal'),back=$('settingsBackdrop'),btn=$('settingsBtn');
@@ -4688,7 +4663,8 @@ if($('reportAnalyze')) $('reportAnalyze').addEventListener('click',async()=>{
     if(d&&d.id){
       const url=new URL(d.url||('/r/'+d.id),location.origin).href;
       if(status) status.textContent='Открываю отчёт…';
-      location.href=url;
+      const w=window.open(url,'_blank');
+      if(w) w.opener=null;else showToast('Не удалось открыть отчёт — разрешите всплывающие окна');
     }
     else if(status) status.textContent=(d&&d.error)?d.error:'Не удалось создать отчёт';
   }catch(e){if(status) status.textContent='Ошибка создания отчёта'}
@@ -4943,7 +4919,7 @@ radiusEl.addEventListener('input',applyRadius);
 $('clearFilter').addEventListener('click',clearFilter);
 document.querySelectorAll('[data-feed-mode]').forEach(b=>b.addEventListener('click',()=>{
   const mode=b.dataset.feedMode;if(!['active','history'].includes(mode)||mode===feedMode) return;
-  feedMode=mode;expandedKey=null;feedLimit=12;panel();syncUrl();
+  feedMode=mode;expandedKey=null;feedLimit=12;panel();
 }));
 $('fShip').addEventListener('change',e=>{adv.ship=e.target.value;panel();requestDraw()});
 const fCapitalEl=$('fCapital');if(fCapitalEl) fCapitalEl.addEventListener('click',()=>{adv.capital=!adv.capital;syncAdvInputs();panel();requestDraw()});
@@ -4977,7 +4953,7 @@ if(fCorpEl) fCorpEl.addEventListener('input',e=>{
 const statsPeriodEl=$('statsPeriod');
 if(statsPeriodEl) statsPeriodEl.addEventListener('change',()=>{
   const v=parseInt(statsPeriodEl.value,10);if(![6,24,168].includes(v)) return;
-  statsHours=v;syncUrl();loadStats(true);
+  statsHours=v;loadStats(true);
 });
 const statsRegionEl=$('statsRegion');
 if(statsRegionEl) statsRegionEl.addEventListener('change',()=>{
@@ -5049,8 +5025,8 @@ document.addEventListener('keydown',e=>{
   if(filterOpen){e.preventDefault();setFilterOpen(false);filterToggle.focus();return}
   if(mapPopId!=null){e.preventDefault();closeMapPop();return}
   if(!tip.hidden||hover!=null){e.preventDefault();hover=null;tip.hidden=true;requestDraw();return}
-  if(expandedKey){e.preventDefault();expandedKey=null;panel();requestDraw();syncUrl();return}
-  if(selected!=null){e.preventDefault();selected=null;panel();requestDraw();syncUrl();return}
+  if(expandedKey){e.preventDefault();expandedKey=null;panel();requestDraw();return}
+  if(selected!=null){e.preventDefault();selected=null;panel();requestDraw();return}
   if(anyFilterActive()){e.preventDefault();clearFilter();return}
 });
 async function loadMap(){
@@ -5278,7 +5254,7 @@ else if(type==='ship'&&value){
 }
 function showEventOnMap(id){
   id=+id||0;if(!id||!sys.has(id)) return;
-  selected=id;syncUrl();markFlash(id);
+  selected=id;markFlash(id);
   flyTo(id);
   openMapPop(id,cv.clientWidth/2,cv.clientHeight/2);
   if(window.matchMedia&&matchMedia('(max-width:760px)').matches){
@@ -5318,7 +5294,7 @@ function toggleCard(el){
     c.setAttribute('aria-pressed',String(on));
   });
   if(willOpen) scrollCardIntoView(el,'nearest');
-  flyTo(id);requestDraw();syncUrl();
+  flyTo(id);requestDraw();
 }
 function mapCardFor(id){
   id=+id||0;
@@ -5359,7 +5335,6 @@ function selectCard(id,more,block){
     card.classList.add('is-open');card.setAttribute('aria-expanded','true');expandedKey=card.dataset.key;
     scrollCardIntoView(card,block||'nearest');
   }
-  syncUrl();
 }
 function hasFeedEvent(list,id){
   return (list||[]).some(o=>+o.system_id===id&&(!darkExcluded||!o.dark)&&inFeed(o));
