@@ -9,7 +9,7 @@ from urllib.parse import urlencode, urljoin, urlparse, parse_qs
 FEED = "https://r2z2.zkillboard.com/ephemeral"
 ESI = "https://esi.evetech.net"
 CONTACT = os.getenv("CONTACT", "no-contact").strip() or "no-contact"
-APP_VERSION = os.getenv("APP_VERSION", "2.3").strip() or "2.3"
+APP_VERSION = os.getenv("APP_VERSION", "2.4").strip() or "2.4"
 UA = f"zames/{APP_VERSION} (+https://github.com/Hijackery/zames; {CONTACT})"
 SDE = "https://sde.evetech.net/tranquility/latest/"
 WINDOW = int(os.getenv("FIGHT_WINDOW", 15 * 60))
@@ -106,6 +106,10 @@ EVE_CLIENT_SECRET = os.getenv("EVE_CLIENT_SECRET", "").strip()
 EVE_REDIRECT_URI = os.getenv("EVE_REDIRECT_URI", "").strip()
 PUBLIC_URL = os.getenv("PUBLIC_URL", "").strip().rstrip("/")
 APP_CHANGELOG = [
+    {"version": "2.4", "title": "Отзывчивые фильтры и порядок в шапке",
+     "items": ["Кнопки типа, секьюрити и сброса точки отсчёта в фильтре снова реагируют на нажатие",
+               "В разделе дополнительных условий видно, сколько условий включено",
+               "Переключатель New Eden / Wormholes переехал к названию, а действия и иконки в шапке выстроены по смыслу"]},
     {"version": "2.3", "title": "Постоянный адрес страницы",
      "items": ["Работа с лентой, картой и фильтрами больше не переписывает адрес в браузере",
                "Отдельный адрес получают только отчёты, открываемые в новой вкладке"]},

@@ -638,6 +638,8 @@ var EN_TEXT={
 "в battle report доступны png и jpeg карточки отчёта, печать, html, csv, json и копирование ссылки или брифинга fc. экспорт рисуется локально в браузере, без внешних сервисов.":"in the battle report you can export PNG and JPEG report cards, print, HTML, CSV, JSON, and copy the link or FC briefing. Export is rendered locally in the browser without external services.",
 "сводка, события, цены plex и large skill injector из esi, статус tranquility, ущерб за час, топ альянсов, новости eve online и ваша система.":"summary, events, PLEX and Large Skill Injector prices from ESI, Tranquility status, hourly damage, top alliances, EVE Online news and your system.",
 "ничего не найдено. попробуйте «фильтр», «отчёт», «карта» или «уведомления».":"nothing found. Try «filter», «report», «map» or «notifications».",
+"2.4 — отзывчивые фильтры и порядок в шапке":"2.4 — Responsive filters and a tidy header",
+"кнопки типа, секьюрити и сброса точки отсчёта в фильтре снова реагируют на нажатие; в разделе дополнительных условий видно, сколько условий включено; переключатель new eden / wormholes переехал к названию, а действия и иконки в шапке выстроены по смыслу.":"the Type, Security and origin-reset buttons in the filter respond to clicks again; the advanced section shows how many conditions are active; the New Eden / Wormholes switch moved next to the title, and the header actions and icons are ordered meaningfully.",
 "2.3 — постоянный адрес страницы":"2.3 — Stable page address",
 "работа с лентой, картой и фильтрами больше не переписывает адрес в браузере: ссылка остаётся той же; отдельный адрес получают только отчёты, открываемые в новой вкладке.":"working with the feed, map and filters no longer rewrites the browser address: the link stays the same; only reports opened in a new tab get their own address.",
 "2.2 — доступность и наблюдаемость":"2.2 — Accessibility and observability",
@@ -1352,6 +1354,19 @@ function activeFilterCount(){
   return n;
 }
 function anyFilterActive(){return activeFilterCount()>0}
+function advFilterCount(){
+  let n=0;
+  if(adv.pilots>0) n++;
+  if(adv.kills>0) n++;
+  if(adv.isk>0) n++;
+  if((adv.heat||30)!==30) n++;
+  if(adv.region) n++;
+  if(adv.ally.trim()) n++;
+  if(adv.corp.trim()) n++;
+  if(adv.ship.trim()) n++;
+  if(adv.capital) n++;
+  return n;
+}
 function filterSummaryText(){
   const parts=[];
   if(kind==='fight') parts.push('только крупные бои');
@@ -3941,6 +3956,8 @@ function syncFilterUi(){
   const clear=$('clearFilter');
   if(clear) clear.hidden=false;
   const dark=$('fDark');if(dark) dark.checked=darkExcluded;
+  const advN=advFilterCount(),advNote=$('advCount');
+  if(advNote) advNote.textContent=advN>0?`Активно: ${advN}`:'8 условий';
   const shown=$('fShown');
   if(shown) shown.textContent=n===0?(darkExcluded?'Фильтры не заданы · DarkSide скрыт':'Фильтры не заданы'):(n===1?'Активен 1 фильтр':`Активно фильтров: ${n}`);
 }
@@ -4370,6 +4387,7 @@ function renderHelp(){
   const r=st.rule||[10,20],gr=st.gang_rule||[3,40],win=st.window||15,gwin=st.gang_window||30;
   const box=$('helpBox');if(!box) return;
   const versions=[
+    ['2.4 — Отзывчивые фильтры и порядок в шапке','Кнопки типа, секьюрити и сброса точки отсчёта в фильтре снова реагируют на нажатие; в разделе дополнительных условий видно, сколько условий включено; переключатель New Eden / Wormholes переехал к названию, а действия и иконки в шапке выстроены по смыслу.'],
     ['2.3 — Постоянный адрес страницы','Работа с лентой, картой и фильтрами больше не переписывает адрес в браузере: ссылка остаётся той же; отдельный адрес получают только отчёты, открываемые в новой вкладке.'],
     ['2.2 — Доступность и наблюдаемость','Окно ввода пароля DarkSide управляется с клавиатуры — фокус остаётся внутри окна; в служебных метриках /metrics виден счётчик событий аудита.'],
     ['2.1 — Надёжность ленты и хранения','Лента сама догоняет поток после сбоев и пропусков, карта продолжает обновляться; отчёты выдерживают перезапуск и перегрузку; состояние пишется на диск только при изменениях; версия и история изменений видны в справке.'],
@@ -4387,7 +4405,7 @@ function renderHelp(){
   box.innerHTML=`
   <div class="help-intro">
     <div>
-      <span class="help-version">Версия ${esc((meta&&meta.version)||'2.3')}</span>
+      <span class="help-version">Версия ${esc((meta&&meta.version)||'2.4')}</span>
       <p>Короткая карта возможностей: что означают события и как работать с картой, лентой, фильтрами и Battle report.</p>
     </div>
     <div class="help-actions"><button type="button" class="ghost-btn tour-start" id="tourStart">Начать обучение</button></div>
@@ -4483,7 +4501,7 @@ function syncSettings(){
     n.textContent='Уведомления: '+sup;
     n.disabled=!('Notification' in window)||Notification.permission==='denied';
   }
-  const v=$('settingsVersion');if(v) v.textContent=meta?('Версия '+(meta.version||'2.3')):'Версия 2.3';
+  const v=$('settingsVersion');if(v) v.textContent=meta?('Версия '+(meta.version||'2.4')):'Версия 2.4';
 }
 function setSettings(open){
   const modal=$('settingsModal'),back=$('settingsBackdrop'),btn=$('settingsBtn');
@@ -4859,6 +4877,20 @@ filterScrim.addEventListener('click',()=>setFilterOpen(false));
 if(filterBadge) filterBadge.addEventListener('click',()=>setFilterOpen(true));
 if(mapFilter) mapFilter.addEventListener('click',()=>setFilterOpen(!filterOpen));
 $('filterDone').addEventListener('click',()=>setFilterOpen(false));
+// Тип, секьюрити и сброс точки отсчёта живут в самой панели фильтров, а не в ленте.
+filterPanel.addEventListener('click',e=>{
+  const kb=e.target.closest('[data-kind]');
+  if(kb){kind=kb.dataset.kind;panel();requestDraw();return}
+  const sb=e.target.closest('[data-sec]');
+  if(sb){
+    const v=sb.dataset.sec;
+    if(v==='all') secSet.clear();
+    else if(secSet.has(v)) secSet.delete(v);
+    else secSet.add(v);
+    panel();requestDraw();return;
+  }
+  if(e.target.closest('[data-clear-origin]')) clearFilter();
+});
 function syncLayerToggles(){
   const d=$('fDark'),c=$('fCamps');
   if(d) d.checked=darkExcluded;
@@ -5410,15 +5442,6 @@ document.querySelector('aside').addEventListener('click',e=>{
   if(b.id==='feedRetry'){clearTimeout(loadTimer);loadTimer=null;load();return}
   if(b.id==='feedMore'){feedLimit+=12;panel();return}
   if(b.id==='newEvents'){newEventsCount=0;$('list').scrollTop=0;panel();load();return}
-  if(b.hasAttribute('data-clear-origin')){clearFilter();return}
-  if(b.dataset.kind){kind=b.dataset.kind;panel();requestDraw();return}
-  if(b.dataset.sec){
-    const v=b.dataset.sec;
-    if(v==='all') secSet.clear();
-    else if(secSet.has(v)) secSet.delete(v);
-    else secSet.add(v);
-    panel();requestDraw();return;
-  }
 });
 document.querySelector('aside').addEventListener('keydown',e=>{
   if(e.key!=='Enter'&&e.key!==' ') return;

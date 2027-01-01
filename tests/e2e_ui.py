@@ -375,6 +375,18 @@ def main():
             page.locator("#filterToggle").click()
             assert page.locator("#filterPanel").is_visible()
             assert page.locator("#filterPanel").get_attribute("aria-modal") == "false"
+            page.locator('#kindTabs [data-kind="fight"]').click()
+            assert page.locator('#kindTabs [data-kind="fight"]').get_attribute("aria-pressed") == "true"
+            assert page.locator('#kindTabs [data-kind="all"]').get_attribute("aria-pressed") == "false"
+            page.locator('#secTabs [data-sec="null"]').click()
+            assert page.locator('#secTabs [data-sec="null"]').get_attribute("aria-pressed") == "true"
+            assert page.locator('#secTabs [data-sec="all"]').get_attribute("aria-pressed") == "false"
+            page.locator('#secTabs [data-sec="null"]').click()
+            page.locator('#kindTabs [data-kind="all"]').click()
+            page.wait_for_timeout(150)
+            assert page.locator('#secTabs [data-sec="all"]').get_attribute("aria-pressed") == "true"
+            assert page.locator('#kindTabs [data-kind="all"]').get_attribute("aria-pressed") == "true"
+            assert page.url == url_before_filters
             assert page.locator("#fDark").is_checked()
             page.locator("#fDark").uncheck()
             page.wait_for_timeout(200)
