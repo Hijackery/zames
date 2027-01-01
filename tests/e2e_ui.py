@@ -238,6 +238,18 @@ def main():
             setup_routes(page)
             page.goto(base, wait_until="load")
             page.wait_for_selector("#list .card")
+            assert page.locator("#legend").evaluate("el => el.classList.contains('is-collapsed')")
+            assert page.locator("#legendToggle").text_content() == "Показать"
+            assert page.locator("#legendToggle").get_attribute("aria-expanded") == "false"
+            assert page.locator("#legendBody").is_hidden()
+            page.locator("#legendToggle").click()
+            assert not page.locator("#legend").evaluate("el => el.classList.contains('is-collapsed')")
+            assert page.locator("#legendToggle").text_content() == "Скрыть"
+            assert page.locator("#legendToggle").get_attribute("aria-expanded") == "true"
+            assert page.locator("#legendBody").is_visible()
+            page.locator("#legendToggle").click()
+            assert page.locator("#legendToggle").text_content() == "Показать"
+            assert page.locator("#legendBody").is_hidden()
             assert page.locator('[data-mode-link="main"]').inner_text() == "New Eden"
             assert page.locator('[data-mode-link="wormhole"]').inner_text() == "Wormholes"
             page.locator("#helpBtn").click()

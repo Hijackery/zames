@@ -9,7 +9,7 @@ from urllib.parse import urlencode, urljoin, urlparse, parse_qs
 FEED = "https://r2z2.zkillboard.com/ephemeral"
 ESI = "https://esi.evetech.net"
 CONTACT = os.getenv("CONTACT", "no-contact").strip() or "no-contact"
-APP_VERSION = os.getenv("APP_VERSION", "2.0").strip() or "2.0"
+APP_VERSION = os.getenv("APP_VERSION", "2.1").strip() or "2.1"
 UA = f"zames/{APP_VERSION} (+https://github.com/Hijackery/zames; {CONTACT})"
 SDE = "https://sde.evetech.net/tranquility/latest/"
 WINDOW = int(os.getenv("FIGHT_WINDOW", 15 * 60))
@@ -30,6 +30,8 @@ CAMP_HOT_PILOTS = max(CAMP_MIN_COMMON, int(os.getenv("CAMP_HOT_PILOTS", 6)))
 STATS_HOURS = max(1, int(os.getenv("STATS_HOURS", 6)))
 STATS_PERIODS = (6, 24, 168)
 STATS_KEEP_HOURS = 168
+STATS_SAVE_INTERVAL = 60
+NAME_RETRY_TTL = 300
 EVE_STATUS_SUMMARY = "https://status.eveonline.com/api/v2/summary.json"
 EVE_STATUS_PAGE = "https://status.eveonline.com/"
 STATUS_TTL = int(os.getenv("EVE_STATUS_TTL", 60))
@@ -104,6 +106,12 @@ EVE_CLIENT_SECRET = os.getenv("EVE_CLIENT_SECRET", "").strip()
 EVE_REDIRECT_URI = os.getenv("EVE_REDIRECT_URI", "").strip()
 PUBLIC_URL = os.getenv("PUBLIC_URL", "").strip().rstrip("/")
 APP_CHANGELOG = [
+    {"version": "2.1", "title": "Надёжность ленты и хранения",
+     "items": ["Лента сама догоняет поток после сбоев и пропусков, карта не замирает",
+               "Отчёты выдерживают перезапуск и перегрузку",
+               "Состояние пишется на диск только при изменениях",
+               "Уже несуществующие имена из ESI не запрашиваются повторно",
+               "В справке видны версия и история изменений"]},
     {"version": "2.0", "title": "Сохранённые отчёты, периоды статистики и настройки",
      "items": ["Сохраняемые ссылки на Battle report (/r/<id>)", "Статистика за 6 ч, 24 ч и 7 дней",
                "Панель настроек уведомлений и отображения", "PWA-кэш и офлайн-оболочка",
@@ -119,7 +127,7 @@ DARKSIDE_PASSWORD = os.getenv("DARKSIDE_PASSWORD", "").strip()
 DARKSIDE_MAX_FAILS = max(1, int(os.getenv("DARKSIDE_MAX_FAILS", 5)))
 DARKSIDE_FAIL_WINDOW = max(30, int(os.getenv("DARKSIDE_FAIL_WINDOW", 300)))
 MAX_BODY = max(1024, int(os.getenv("MAX_BODY", 64 * 1024)))
-MAX_REPORT_BODY = max(4096, int(os.getenv("MAX_REPORT_BODY", 64 * 1024 * 1024)))
+MAX_REPORT_BODY = max(4096, int(os.getenv("MAX_REPORT_BODY", 2 * 1024 * 1024)))
 REPORT_TTL = max(3600, int(os.getenv("REPORT_TTL", 30 * 86400)))
 REPORT_MAX = max(10, int(os.getenv("REPORT_MAX", 500)))
 ALERT_WEBHOOK_URL = os.getenv("ALERT_WEBHOOK_URL", "").strip()
@@ -136,6 +144,7 @@ news_cache = {cat: {"ts": 0, "tried": 0, "items": []} for cat in NEWS_FEEDS}
 status_cache = {"ts": 0, "tried": 0, "data": None}
 market_cache = {"ts": 0, "tried": 0, "prev": {}, "data": None}
 pilot_names = {}
+name_retry = {}
 blob_salt = secrets.token_hex(8)
 
 map_gz = None
@@ -150,9 +159,12 @@ sse_slots = threading.Semaphore(SSE_MAX)
 alliance_profiles = {}
 co_attack, hostility = Counter(), Counter()
 state_dirty = threading.Event()
+stats_dirty = threading.Event()
 save_lock = threading.Lock()
 stats_hourly = {}
 reports_cache = None
+reports_lock = threading.RLock()
+reports_save_lock = threading.Lock()
 _alert_sent = {}
 rate_buckets, rate_lock = {}, threading.Lock()
 _rate_last_save = 0.0
@@ -515,9 +527,13 @@ def enrich_alliances_once(limit=6, max_fetch=2):
             continue
         with lock:
             alliance_profiles[aid] = prof
-            names[aid] = names.get(aid, prof.get("name") or str(aid))
+            if aid not in names:
+                names[aid] = prof.get("name") or str(aid)
+                state_dirty.set()
             for c in prof.get("corporations", []):
-                names[c["id"]] = c["name"]
+                if names.get(c["id"]) != c["name"]:
+                    names[c["id"]] = c["name"]
+                    state_dirty.set()
         done += 1
         if done >= max_fetch:
             break
@@ -813,6 +829,7 @@ def _hourly_record(k):
                 stats_hourly.pop(h, None)
         except Exception:
             stats_hourly.pop(h, None)
+    stats_dirty.set()
 
 
 def _merge_recent_hourly():
@@ -827,9 +844,28 @@ def _merge_recent_hourly():
                 for aid in (k.get("alliances") or ()):
                     key = str(aid)
                     row["a"][key] = row["a"].get(key, 0) + 1
+        changed = False
         for hour, bucket in buckets.items():
-            if hour not in stats_hourly:
+            existing = stats_hourly.get(hour)
+            if not isinstance(existing, dict):
                 stats_hourly[hour] = bucket
+                changed = True
+                continue
+            for sid, row in bucket.items():
+                current = existing.get(sid)
+                if not isinstance(current, dict):
+                    existing[sid] = row
+                    changed = True
+                    continue
+                try:
+                    current_n = int(current.get("n", 0))
+                except Exception:
+                    current_n = 0
+                if row["n"] > current_n:
+                    existing[sid] = row
+                    changed = True
+        if changed:
+            stats_dirty.set()
 
 
 def load_stats_history():
@@ -873,12 +909,22 @@ def load_stats_history():
 
 def save_stats_history():
     try:
-        cutoff = int(time.time() // 3600) - STATS_KEEP_HOURS - 1
-        payload = {"version": 1, "saved": time.time(),
-                   "hours": {h: b for h, b in stats_hourly.items() if int(h) >= cutoff}}
-        _write_atomic(STATS_FILE, json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode())
+        with save_lock:
+            with lock:
+                cutoff = int(time.time() // 3600) - STATS_KEEP_HOURS - 1
+                payload = {"version": 1, "saved": time.time(),
+                           "hours": {h: b for h, b in stats_hourly.items() if int(h) >= cutoff}}
+                raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
+                stats_dirty.clear()
+            try:
+                _write_atomic(STATS_FILE, raw)
+            except Exception:
+                stats_dirty.set()
+                raise
+        return True
     except Exception as e:
         log_json("warn", "stats.save_failed", error=type(e).__name__)
+        return False
 
 
 def _reports_load():
@@ -900,8 +946,11 @@ def _reports_load():
 
 
 def _reports_save():
-    payload = {"version": 1, "saved": time.time(), "reports": reports_cache or {}}
-    _write_atomic(REPORTS_FILE, json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode())
+    with reports_save_lock:
+        with reports_lock:
+            payload = {"version": 1, "saved": time.time(), "reports": reports_cache or {}}
+            data = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
+        _write_atomic(REPORTS_FILE, data)
 
 
 def _sanitize_report(v, depth=0):
@@ -953,7 +1002,7 @@ def save_report(event, kind="f", now=None, manual=None):
     if len(encoded) > MAX_REPORT_BODY:
         return None
     rid = secrets.token_hex(8)
-    with lock:
+    with reports_lock:
         reports = _reports_load()
         for key in list(reports):
             rec = reports.get(key)
@@ -973,7 +1022,7 @@ def save_report(event, kind="f", now=None, manual=None):
                 end_ts = None
             rec["live"] = bool(end_ts and end_ts > now)
         reports[rid] = rec
-        _reports_save()
+    _reports_save()
     return rid
 
 
@@ -981,64 +1030,62 @@ def get_report(rid, now=None):
     now = time.time() if now is None else now
     if not isinstance(rid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{6,32}", rid):
         return None
-    with lock:
+    rec = None
+    need_save = False
+    with reports_lock:
         reports = _reports_load()
         rec = reports.get(rid)
         if not isinstance(rec, dict):
             return None
         if now - float(rec.get("created") or 0) > REPORT_TTL:
             reports.pop(rid, None)
+            rec = None
+            need_save = True
+        else:
             try:
-                _reports_save()
+                if _rebuild_manual(rec, force=False, now=now):
+                    need_save = True
             except Exception:
                 pass
-            return None
-        changed = False
+    if need_save:
         try:
-            if _rebuild_manual(rec, force=False, now=now):
-                changed = True
+            _reports_save()
         except Exception:
             pass
-        if changed:
-            try:
-                _reports_save()
-            except Exception:
-                pass
-        return rec
+    return rec
 
 
 def get_shared_report(token, now=None):
     now = time.time() if now is None else now
     if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{6,32}", token):
         return None
-    with lock:
+    rec = None
+    need_save = False
+    with reports_lock:
         reports = _reports_load()
-        for key, rec in list(reports.items()):
-            if not isinstance(rec, dict):
+        for key, candidate in list(reports.items()):
+            if not isinstance(candidate, dict):
                 continue
-            share = rec.get("share")
+            share = candidate.get("share")
             if not isinstance(share, str) or not secrets.compare_digest(share, token):
                 continue
-            if now - float(rec.get("created") or 0) > REPORT_TTL:
+            if now - float(candidate.get("created") or 0) > REPORT_TTL:
                 reports.pop(key, None)
-                try:
-                    _reports_save()
-                except Exception:
-                    pass
-                return None
-            changed = False
+                need_save = True
+                break
             try:
-                if _rebuild_manual(rec, force=False, now=now):
-                    changed = True
+                if _rebuild_manual(candidate, force=False, now=now):
+                    need_save = True
             except Exception:
                 pass
-            if changed:
-                try:
-                    _reports_save()
-                except Exception:
-                    pass
-            return rec
-    return None
+            rec = candidate
+            break
+    if need_save:
+        try:
+            _reports_save()
+        except Exception:
+            pass
+    return rec
 
 
 def _rebuild_manual(rec, force=False, now=None):
@@ -1069,7 +1116,8 @@ def _rebuild_manual(rec, force=False, now=None):
         if prev.get("kill_list"):
             return False
     try:
-        report = view({"system": sid, "kills": {k.get("id"): k for k in kills}, "ended": eff_end})
+        with lock:
+            report = view({"system": sid, "kills": {k.get("id"): k for k in kills}, "ended": eff_end})
     except Exception:
         return False
     report["title"] = str(meta.get("title") or rec.get("title") or "Battle report").strip() or "Battle report"
@@ -1100,80 +1148,84 @@ def update_report(key, data, now=None):
         return None, "Неверные данные отчёта"
     if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{6,32}", key):
         return None, "Отчёт не найден"
-    with lock:
-        reports = _reports_load()
-        rec = _report_rec_by_key(reports, key)
-        if not isinstance(rec, dict) or now - float(rec.get("created") or 0) > REPORT_TTL:
-            return None, "Отчёт не найден"
-        kind = rec.get("kind")
-        ev = rec.get("event") if isinstance(rec.get("event"), dict) else {}
-        meta = rec.get("manual") if isinstance(rec.get("manual"), dict) else None
-        title = str(data.get("title") if data.get("title") is not None
-                    else (meta or {}).get("title") or ev.get("title") or "Battle report").strip()[:120] or "Battle report"
-        notes = str(data.get("notes") if data.get("notes") is not None
-                    else (meta or {}).get("notes") or ev.get("notes") or "")[:1000]
-        has_time = any(k in data for k in ("start", "end")) or meta is not None
-        if kind == "c" and not has_time:
-            ev["title"] = title
-            ev["notes"] = notes
-            rec["event"] = _sanitize_report(ev)
-            rec["updated"] = now
-            _reports_save()
-            return rec, None
-        start_raw = data.get("start") if data.get("start") is not None else (meta or {}).get("start")
-        end_raw = data.get("end") if data.get("end") is not None else (meta or {}).get("end")
-        if start_raw is None or end_raw is None:
-            return None, "Укажите начало и конец интервала"
-        start_ts = _parse_report_time(start_raw)
-        end_ts = _parse_report_time(end_raw)
-        if start_ts is None or end_ts is None:
-            return None, "Неверный формат времени"
-        if end_ts <= start_ts:
-            return None, "Конец должен быть позже начала"
-        if start_ts < now - KEEP:
-            return None, ("Интервал старше доступного диапазона "
-                          f"({KEEP // 3600} ч). Доступно с {_report_iso(now - KEEP)}")
-        sid = int((meta or {}).get("system_id") or rec.get("system_id") or 0)
-        if not valid_id(sid):
-            return None, "Система не найдена"
-        new_meta = {"system_id": sid, "start": _report_iso(start_ts), "end": _report_iso(end_ts),
-                    "title": title, "notes": notes}
-        same_window = bool(meta) and _parse_report_time(meta.get("start")) == start_ts and _parse_report_time(meta.get("end")) == end_ts
-        if data.get("refresh") and same_window and ev:
-            rec["manual"] = new_meta
+    with reports_lock:
+        rec, err, changed = _update_report_locked(key, data, now)
+    if changed:
+        _reports_save()
+    return rec, err
+
+
+def _update_report_locked(key, data, now):
+    reports = _reports_load()
+    rec = _report_rec_by_key(reports, key)
+    if not isinstance(rec, dict) or now - float(rec.get("created") or 0) > REPORT_TTL:
+        return None, "Отчёт не найден", False
+    kind = rec.get("kind")
+    ev = rec.get("event") if isinstance(rec.get("event"), dict) else {}
+    meta = rec.get("manual") if isinstance(rec.get("manual"), dict) else None
+    title = str(data.get("title") if data.get("title") is not None
+                else (meta or {}).get("title") or ev.get("title") or "Battle report").strip()[:120] or "Battle report"
+    notes = str(data.get("notes") if data.get("notes") is not None
+                else (meta or {}).get("notes") or ev.get("notes") or "")[:1000]
+    has_time = any(k in data for k in ("start", "end")) or meta is not None
+    if kind == "c" and not has_time:
+        ev["title"] = title
+        ev["notes"] = notes
+        rec["event"] = _sanitize_report(ev)
+        rec["updated"] = now
+        return rec, None, True
+    start_raw = data.get("start") if data.get("start") is not None else (meta or {}).get("start")
+    end_raw = data.get("end") if data.get("end") is not None else (meta or {}).get("end")
+    if start_raw is None or end_raw is None:
+        return None, "Укажите начало и конец интервала", False
+    start_ts = _parse_report_time(start_raw)
+    end_ts = _parse_report_time(end_raw)
+    if start_ts is None or end_ts is None:
+        return None, "Неверный формат времени", False
+    if end_ts <= start_ts:
+        return None, "Конец должен быть позже начала", False
+    if start_ts < now - KEEP:
+        return None, ("Интервал старше доступного диапазона "
+                      f"({KEEP // 3600} ч). Доступно с {_report_iso(now - KEEP)}"), False
+    sid = int((meta or {}).get("system_id") or rec.get("system_id") or 0)
+    if not valid_id(sid):
+        return None, "Система не найдена", False
+    new_meta = {"system_id": sid, "start": _report_iso(start_ts), "end": _report_iso(end_ts),
+                "title": title, "notes": notes}
+    same_window = bool(meta) and _parse_report_time(meta.get("start")) == start_ts and _parse_report_time(meta.get("end")) == end_ts
+    if data.get("refresh") and same_window and ev:
+        rec["manual"] = new_meta
+        rebuilt = False
+        try:
+            rebuilt = _rebuild_manual(rec, force=True, now=now)
+        except Exception:
             rebuilt = False
-            try:
-                rebuilt = _rebuild_manual(rec, force=True, now=now)
-            except Exception:
-                rebuilt = False
-            if not rebuilt:
-                ev2 = dict(ev)
-                ev2["title"] = title
-                ev2["notes"] = notes
-                rec["event"] = _sanitize_report(ev2)
-            rec["updated"] = now
-            rec["refreshed"] = now
-            rec["live"] = end_ts > now
-            _reports_save()
-            return rec, None
-        report, err = build_manual_report(new_meta, allow_empty=True, now=now)
-        if err:
-            return None, err
-        rec["manual"] = {"system_id": report["system_id"], "start": report["start"],
-                         "end": report["end"], "title": title, "notes": notes}
-        rec["event"] = _sanitize_report(report)
-        rec["system_id"] = report["system_id"]
-        rec["kind"] = "f"
+        if not rebuilt:
+            ev2 = dict(ev)
+            ev2["title"] = title
+            ev2["notes"] = notes
+            rec["event"] = _sanitize_report(ev2)
         rec["updated"] = now
         rec["refreshed"] = now
         rec["live"] = end_ts > now
-        _reports_save()
-        return rec, None
+        return rec, None, True
+    report, err = build_manual_report(new_meta, allow_empty=True, now=now)
+    if err:
+        return None, err, False
+    rec["manual"] = {"system_id": report["system_id"], "start": report["start"],
+                     "end": report["end"], "title": title, "notes": notes}
+    rec["event"] = _sanitize_report(report)
+    rec["system_id"] = report["system_id"]
+    rec["kind"] = "f"
+    rec["updated"] = now
+    rec["refreshed"] = now
+    rec["live"] = end_ts > now
+    return rec, None, True
 
 
 def list_reports(now=None):
     now = time.time() if now is None else now
-    with lock:
+    with reports_lock:
         reports = _reports_load()
         changed = False
         out = []
@@ -1205,11 +1257,11 @@ def list_reports(now=None):
                         "kills": max(0, int(ev.get("kills") or 0)),
                         "pilots": max(0, int(ev.get("pilots") or 0)),
                         "isk": max(0, int(ev.get("isk") or 0))})
-        if changed:
-            try:
-                _reports_save()
-            except Exception:
-                pass
+    if changed:
+        try:
+            _reports_save()
+        except Exception:
+            pass
     out.sort(key=lambda r: float(r.get("updated") or r.get("created") or 0), reverse=True)
     return out
 
@@ -1218,7 +1270,7 @@ def set_report_shared(key, shared=True, now=None):
     now = time.time() if now is None else now
     if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{6,32}", key):
         return None
-    with lock:
+    with reports_lock:
         reports = _reports_load()
         rec = reports.get(key)
         if not isinstance(rec, dict):
@@ -1238,8 +1290,8 @@ def set_report_shared(key, shared=True, now=None):
         else:
             rec.pop("share", None)
             token = ""
-        _reports_save()
-        return token
+    _reports_save()
+    return token
 
 
 def meta_payload():
@@ -1907,12 +1959,18 @@ def add(k):
 def evaluate(now=None):
     now = time.time() if now is None else now
     with lock:
+        changed = False
         for sid in set(recent) | set(active):
-            keep = {i: k for i, k in recent.get(sid, {}).items() if now - k["ts"] <= KEEP}
+            old = recent.get(sid, {})
+            keep = {i: k for i, k in old.items() if now - k["ts"] <= KEEP}
             if keep:
+                if len(keep) != len(old):
+                    changed = True
                 recent[sid] = keep
             else:
-                recent.pop(sid, None)
+                if sid in recent:
+                    changed = True
+                    recent.pop(sid, None)
             win = {i: k for i, k in keep.items() if now - k["ts"] <= WINDOW}
             pilots = set().union(*(k["pilots"] for k in win.values())) if win else set()
             hot = len(win) >= MIN_KILLS and len(pilots) >= MIN_PILOTS
@@ -1924,7 +1982,8 @@ def evaluate(now=None):
             else:
                 ended.insert(0, {**active.pop(sid), "ended": now})
                 del ended[20:]
-        if recent or active or ended:
+                changed = True
+        if changed:
             state_dirty.set()
 
 
@@ -1946,6 +2005,9 @@ def resolve():
         tids -= names.keys()
         cids -= names.keys()
     now = time.time()
+    for i in list(name_retry):
+        if name_retry[i] <= now:
+            name_retry.pop(i, None)
     with lock:
         recent_pids = set()
         for w in recent.values():
@@ -1956,24 +2018,50 @@ def resolve():
                         recent_pids.add(k["victim"])
         recent_pids -= pilot_names.keys()
     for ids in (aids, tids, cids):
-        if not ids:
+        batch = sorted(i for i in ids if name_retry.get(i, 0) <= now)[:1000]
+        if not batch:
             continue
         try:
-            got = http(f"{ESI}/universe/names/", json.dumps(sorted(ids)[:1000]).encode())
+            got = http(f"{ESI}/universe/names/", json.dumps(batch).encode())
+            changed = False
+            returned = set()
             with lock:
                 for n in got:
-                    names[n["id"]] = n["name"]
+                    returned.add(n["id"])
+                    if names.get(n["id"]) != n["name"]:
+                        names[n["id"]] = n["name"]
+                        changed = True
+            for i in batch:
+                if i in returned:
+                    name_retry.pop(i, None)
+                else:
+                    name_retry[i] = now + NAME_RETRY_TTL
+            if changed:
+                state_dirty.set()
         except Exception as e:
             log_json("warn", "esi.names_failed", error=type(e).__name__)
-    if recent_pids:
+    pending_pids = {p for p in recent_pids if name_retry.get(p, 0) <= now}
+    if pending_pids:
         try:
-            got = esi_names(recent_pids)
+            got = esi_names(pending_pids)
+            changed = False
             with lock:
-                pilot_names.update(got)
+                for pid, name in got.items():
+                    if pilot_names.get(pid) != name:
+                        pilot_names[pid] = name
+                        changed = True
                 if len(pilot_names) > 8000:
                     for pid in list(pilot_names):
                         if pid not in recent_pids:
                             pilot_names.pop(pid, None)
+                            changed = True
+            for pid in pending_pids:
+                if pid in got:
+                    name_retry.pop(pid, None)
+                else:
+                    name_retry[pid] = now + NAME_RETRY_TTL
+            if changed:
+                state_dirty.set()
         except Exception as e:
             log_json("warn", "esi.pilot_names_failed", error=type(e).__name__)
 
@@ -2327,8 +2415,14 @@ def battle_sides(kills):
     if missing:
         try:
             got = esi_names(missing)
+            changed = False
             with lock:
-                pilot_names.update(got)
+                for pid, name in got.items():
+                    if pilot_names.get(pid) != name:
+                        pilot_names[pid] = name
+                        changed = True
+            if changed:
+                state_dirty.set()
         except Exception:
             pass
     if not ids:
@@ -2619,7 +2713,8 @@ def build_manual_report(event, allow_empty=False, now=None):
         return None, "За этот интервал киллов нет"
     fight = {"system": sid, "kills": {k.get("id"): k for k in kills}, "ended": min(end_ts, now)}
     try:
-        report = view(fight)
+        with lock:
+            report = view(fight)
     except Exception:
         return None, "Не удалось собрать отчёт"
     report["title"] = str(event.get("title") or "Battle report").strip() or "Battle report"
@@ -3186,14 +3281,31 @@ def save_feed_checkpoint(seq):
         pass
 
 
+def _feed_latest_sequence():
+    data = http(f"{FEED}/sequence.json", timeout=30)
+    return int(data["sequence"])
+
+
 def follow():
     cp = load_feed_checkpoint()
     if cp is not None:
         seq = cp + 1
         log_json("info", "feed.checkpoint", seq=seq)
     else:
-        seq = http(f"{FEED}/sequence.json", timeout=30)["sequence"] - (0 if status["seq"] else BACKFILL)
+        while True:
+            try:
+                latest = _feed_latest_sequence()
+                seq = latest - (0 if status["seq"] else BACKFILL)
+                break
+            except Exception as e:
+                metrics_counts["feed_errors"] += 1
+                log_json("warn", "feed.sequence_failed", error=type(e).__name__)
+                if isinstance(e, (TimeoutError, socket.timeout)):
+                    time.sleep(5)
+                else:
+                    time.sleep(30)
     backoff = 6
+    not_found_wait = 0
     while True:
         url = None
         try:
@@ -3207,15 +3319,29 @@ def follow():
             save_feed_checkpoint(seq)
             seq = seq + 1
             backoff = 6
+            not_found_wait = 0
             time.sleep(0.2)
         except urllib.error.HTTPError as e:
             metrics_counts["feed_errors"] += 1
             if e.code == 404:
                 log_json("warn", "feed.http_404", url=url, seq=seq, backoff=backoff)
                 time.sleep(backoff)
+                not_found_wait += backoff
                 backoff = min(backoff * 2, 60)
                 if backoff < 6:
                     backoff = 6
+                if not_found_wait >= FEED_404_RESYNC:
+                    not_found_wait = 0
+                    try:
+                        latest = _feed_latest_sequence()
+                    except Exception as e2:
+                        metrics_counts["feed_errors"] += 1
+                        log_json("warn", "feed.resync_failed", error=type(e2).__name__)
+                    else:
+                        if latest > seq:
+                            log_json("info", "feed.resync", seq=seq, latest=latest)
+                            seq = latest
+                        backoff = 6
             else:
                 ra = e.headers.get("Retry-After") if e.headers else None
                 if e.code == 403:
@@ -3238,6 +3364,7 @@ def follow():
 def analyze():
     global fights_cache
     last_save = 0.0
+    last_stats_save = 0.0
     while True:
         try:
             evaluate()
@@ -3247,6 +3374,9 @@ def analyze():
             if state_dirty.is_set() and now - last_save >= 30:
                 if save_state():
                     last_save = now
+            if stats_dirty.is_set() and now - last_stats_save >= STATS_SAVE_INTERVAL:
+                if save_stats_history():
+                    last_stats_save = now
         except Exception as e:
             log_json("error", "analyze.failed", error=type(e).__name__, detail=str(e)[:200])
         time.sleep(10)

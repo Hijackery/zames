@@ -100,6 +100,73 @@ class EnhancementEndpointTests(unittest.TestCase):
         self.assertEqual(r.status, 403)
         c.close()
 
+    def test_report_rejects_oversized_body_before_save(self):
+        app.sessions.clear()
+        app.sessions["tok"] = {"character_id": 1, "name": "P", "csrf": "c",
+                               "lock": threading.Lock(), "full": True}
+        c = self._server()
+        payload = json.dumps({"event": {"system_id": 30000142, "blob": "x" * 2048}})
+        with mock.patch.object(app, "MAX_REPORT_BODY", 1024):
+            c.request("POST", "/api/reports", body=payload,
+                      headers={"Cookie": "zames_session=tok", "X-CSRF-Token": "c",
+                               "Content-Type": "application/json"})
+            r = c.getresponse()
+            body = json.loads(r.read())
+        self.assertEqual(r.status, 413)
+        self.assertEqual(body["error"], "payload too large")
+        self.assertFalse(app.reports_cache)
+        self.assertFalse(os.path.exists(app.REPORTS_FILE))
+        c.close()
+
+    def test_custom_report_update_persists_title_and_notes(self):
+        rid = app.save_report({"system_id": 30000142, "name": "Jita"}, kind="c")
+        rec, err = app.update_report(rid, {"title": "Updated", "notes": "Details"})
+        self.assertIsNone(err)
+        self.assertEqual(rec["event"]["title"], "Updated")
+        self.assertEqual(rec["event"]["notes"], "Details")
+        with open(app.REPORTS_FILE, "r", encoding="utf-8") as f:
+            saved = json.load(f)
+        self.assertEqual(saved["reports"][rid]["event"]["title"], "Updated")
+
+    def test_report_write_does_not_hold_global_or_reports_lock(self):
+        entered = threading.Event()
+        release = threading.Event()
+        orig = app._write_atomic
+
+        def blocking(path, data, mode=0o600):
+            if path == app.REPORTS_FILE:
+                entered.set()
+                release.wait(2)
+            return orig(path, data, mode)
+
+        result = {}
+
+        def worker():
+            try:
+                result["rid"] = app.save_report({"system_id": 30000142, "kills": 1})
+            except Exception as e:
+                result["err"] = e
+
+        with mock.patch.object(app, "_write_atomic", side_effect=blocking):
+            t = threading.Thread(target=worker, daemon=True)
+            t.start()
+            self.assertTrue(entered.wait(2))
+            acquired = threading.Event()
+
+            def probe():
+                with app.lock:
+                    with app.reports_lock:
+                        acquired.set()
+
+            p = threading.Thread(target=probe, daemon=True)
+            p.start()
+            self.assertTrue(acquired.wait(1))
+            release.set()
+            t.join(2)
+            p.join(1)
+        self.assertIsNone(result.get("err"))
+        self.assertTrue(result.get("rid"))
+
     def test_report_share_link_public_but_revocable(self):
         app.sessions.clear()
         app.sessions["tok"] = {"character_id": 1, "name": "P", "csrf": "c",
@@ -224,6 +291,71 @@ class EnhancementLogicTests(unittest.TestCase):
             app.stats_hourly.clear(); app.stats_hourly.update(old[0])
             app.systems.clear(); app.systems.update(old[1])
             app.names.clear(); app.names.update(old[2])
+
+    def test_merge_recent_hourly_refreshes_stale_bucket(self):
+        now = time.time()
+        hour = str(int(now // 3600))
+        old_stats = json.loads(json.dumps(app.stats_hourly))
+        old_recent = app.recent
+        old_dirty = app.stats_dirty.is_set()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        old_file = app.STATS_FILE
+        try:
+            app.stats_hourly.clear()
+            app.stats_hourly.update({hour: {"10": {"n": 1, "a": {"7": 1}}}})
+            app.recent = {
+                10: {
+                    1: {"ts": now, "system": 10, "alliances": {7}},
+                    2: {"ts": now, "system": 10, "alliances": {7}},
+                }
+            }
+            app.stats_dirty.clear()
+            app._merge_recent_hourly()
+            self.assertEqual(app.stats_hourly[hour]["10"]["n"], 2)
+            self.assertEqual(app.stats_hourly[hour]["10"]["a"]["7"], 2)
+            self.assertTrue(app.stats_dirty.is_set())
+            app.STATS_FILE = os.path.join(tmp.name, "stats_history.json")
+            self.assertTrue(app.save_stats_history())
+            self.assertFalse(app.stats_dirty.is_set())
+            with open(app.STATS_FILE, "r", encoding="utf-8") as f:
+                payload = json.load(f)
+            self.assertEqual(payload["hours"][hour]["10"]["n"], 2)
+        finally:
+            app.stats_hourly.clear(); app.stats_hourly.update(old_stats)
+            app.recent = old_recent
+            app.STATS_FILE = old_file
+            if old_dirty:
+                app.stats_dirty.set()
+            else:
+                app.stats_dirty.clear()
+
+    def test_analyze_saves_dirty_stats_history(self):
+        old_dirty = app.stats_dirty.is_set()
+        old_state_dirty = app.state_dirty.is_set()
+        old_cache = app.fights_cache
+        saved = []
+        try:
+            app.stats_dirty.set()
+            app.state_dirty.clear()
+            with mock.patch.object(app, "evaluate"), \
+                    mock.patch.object(app, "resolve"), \
+                    mock.patch.object(app, "build_fights", return_value={"ts": 0, "raw": b"", "gz": b""}), \
+                    mock.patch.object(app, "save_stats_history", side_effect=lambda: saved.append(1) or True), \
+                    mock.patch.object(app.time, "sleep", side_effect=SystemExit):
+                with self.assertRaises(SystemExit):
+                    app.analyze()
+            self.assertEqual(saved, [1])
+        finally:
+            app.fights_cache = old_cache
+            if old_dirty:
+                app.stats_dirty.set()
+            else:
+                app.stats_dirty.clear()
+            if old_state_dirty:
+                app.state_dirty.set()
+            else:
+                app.state_dirty.clear()
 
     def test_alert_webhook_deduplicates_new_fights(self):
         now = time.time()

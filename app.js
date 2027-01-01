@@ -638,6 +638,8 @@ var EN_TEXT={
 "в battle report доступны png и jpeg карточки отчёта, печать, html, csv, json и копирование ссылки или брифинга fc. экспорт рисуется локально в браузере, без внешних сервисов.":"in the battle report you can export PNG and JPEG report cards, print, HTML, CSV, JSON, and copy the link or FC briefing. Export is rendered locally in the browser without external services.",
 "сводка, события, цены plex и large skill injector из esi, статус tranquility, ущерб за час, топ альянсов, новости eve online и ваша система.":"summary, events, PLEX and Large Skill Injector prices from ESI, Tranquility status, hourly damage, top alliances, EVE Online news and your system.",
 "ничего не найдено. попробуйте «фильтр», «отчёт», «карта» или «уведомления».":"nothing found. Try «filter», «report», «map» or «notifications».",
+"2.1 — надёжность ленты и хранения":"2.1 — Feed and storage reliability",
+"лента сама догоняет поток после сбоев и пропусков, карта продолжает обновляться; отчёты выдерживают перезапуск и перегрузку; состояние пишется на диск только при изменениях; версия и история изменений видны в справке.":"the feed catches up after failures and missed numbers and the map keeps updating; reports survive restarts and heavy load; state is written to disk only on changes; the version and changelog are shown in help.",
 "2.0 — сохранённые отчёты, периоды и настройки":"2.0 — Saved reports, periods and settings",
 "сохраняемые ссылки battle report, статистика за 6 ч / 24 ч / 7 дней, панель настроек, миникарта, поиск по справке, pwa-обновление и вебхуки алертов.":"saved battle report links, statistics for 6 h / 24 h / 7 days, settings panel, minimap, help search, PWA update and alert webhooks.",
 "1.9 — поиск, battle report и экспорт":"1.9 — Search, battle report and export",
@@ -4382,6 +4384,7 @@ function renderHelp(){
   const r=st.rule||[10,20],gr=st.gang_rule||[3,40],win=st.window||15,gwin=st.gang_window||30;
   const box=$('helpBox');if(!box) return;
   const versions=[
+    ['2.1 — Надёжность ленты и хранения','Лента сама догоняет поток после сбоев и пропусков, карта продолжает обновляться; отчёты выдерживают перезапуск и перегрузку; состояние пишется на диск только при изменениях; версия и история изменений видны в справке.'],
     ['2.0 — Сохранённые отчёты, периоды и настройки','Сохраняемые ссылки Battle report, статистика за 6 ч / 24 ч / 7 дней, панель настроек, миникарта, поиск по справке, PWA-обновление и вебхуки алертов.'],
     ['1.9 — Поиск, Battle report и экспорт','Подсветка найденной системы на карте и в режиме червоточин; кликабельные пилоты, корабли, корпорации и альянсы в Battle report; экспорт PNG и JPEG; исправлено сохранение деталей киллов и урона в состоянии; справка в карточках.'],
     ['1.8 — Пилоты в Battle report и API','Пилоты с никами, иконками корпораций и кораблей; стороны рядом и в три колонки; имена пилотов через ESI с fallback на ID; дедупликация киллов, эндпоинты /api/help, /api/doctrines, /api/trends и финальный удар.'],
@@ -4396,7 +4399,7 @@ function renderHelp(){
   box.innerHTML=`
   <div class="help-intro">
     <div>
-      <span class="help-version">Версия ${esc((meta&&meta.version)||'2.0')}</span>
+      <span class="help-version">Версия ${esc((meta&&meta.version)||'2.1')}</span>
       <p>Короткая карта возможностей: что означают события и как работать с картой, лентой, фильтрами и Battle report.</p>
     </div>
     <div class="help-actions"><button type="button" class="ghost-btn tour-start" id="tourStart">Начать обучение</button></div>
@@ -4492,7 +4495,7 @@ function syncSettings(){
     n.textContent='Уведомления: '+sup;
     n.disabled=!('Notification' in window)||Notification.permission==='denied';
   }
-  const v=$('settingsVersion');if(v) v.textContent=meta?('Версия '+(meta.version||'2.0')):'Версия 2.0';
+  const v=$('settingsVersion');if(v) v.textContent=meta?('Версия '+(meta.version||'2.1')):'Версия 2.1';
 }
 function setSettings(open){
   const modal=$('settingsModal'),back=$('settingsBackdrop'),btn=$('settingsBtn');

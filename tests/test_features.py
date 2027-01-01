@@ -328,37 +328,219 @@ class FeedTests(Base):
         self.assertEqual(calls[0], f"{app.FEED}/101.json")
         self.assertNotIn(f"{app.FEED}/100.json", calls)
 
-    def test_follow_does_not_resync_on_404(self):
+    def test_follow_retries_startup_sequence_fetch(self):
+        old_status = dict(app.status)
+        self.addCleanup(lambda: (app.status.clear(), app.status.update(old_status)))
+        app.status.update(seq=100)
         calls = []
         seq_calls = 0
-        last_url = []
 
         def fake_http(url, *args, **kwargs):
             nonlocal seq_calls
             calls.append(url)
-            last_url.append(url)
             if url.endswith("/sequence.json"):
                 seq_calls += 1
+                if seq_calls == 1:
+                    raise OSError("offline")
                 return {"sequence": 100}
             if url.endswith("/100.json"):
-                raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
-            raise AssertionError(url)
-
-        def fake_sleep(sec):
-            if sec >= 6:
                 raise SystemExit
+            raise AssertionError(url)
 
         with mock.patch.object(app, "load_feed_checkpoint", return_value=None), \
                 mock.patch.object(app, "save_feed_checkpoint", return_value=None), \
                 mock.patch.object(app, "http", side_effect=fake_http), \
-                mock.patch.object(app.time, "sleep", side_effect=fake_sleep):
-            app.status["seq"] = 100
-            t = threading.Thread(target=app.follow, daemon=True)
-            t.start()
-            t.join(timeout=2)
-        self.assertFalse(t.is_alive())
-        self.assertEqual(seq_calls, 1)
-        self.assertEqual(calls.count(f"{app.FEED}/100.json"), 1)
+                mock.patch.object(app.time, "sleep", return_value=None):
+            with self.assertRaises(SystemExit):
+                app.follow()
+        self.assertEqual(seq_calls, 2)
+        self.assertEqual(calls[-1], f"{app.FEED}/100.json")
+
+    def test_follow_resyncs_forward_after_404_backoff(self):
+        old_status = dict(app.status)
+        self.addCleanup(lambda: (app.status.clear(), app.status.update(old_status)))
+        app.status.update(seq=100)
+        calls = []
+        seq_calls = 0
+
+        def fake_http(url, *args, **kwargs):
+            nonlocal seq_calls
+            calls.append(url)
+            if url.endswith("/sequence.json"):
+                seq_calls += 1
+                return {"sequence": 100 if seq_calls == 1 else 150}
+            if url.endswith("/100.json"):
+                raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+            if url.endswith("/150.json"):
+                raise SystemExit
+            raise AssertionError(url)
+
+        with mock.patch.object(app, "FEED_404_RESYNC", 6), \
+                mock.patch.object(app, "load_feed_checkpoint", return_value=None), \
+                mock.patch.object(app, "save_feed_checkpoint", return_value=None), \
+                mock.patch.object(app, "http", side_effect=fake_http), \
+                mock.patch.object(app.time, "sleep", return_value=None):
+            with self.assertRaises(SystemExit):
+                app.follow()
+        self.assertEqual(seq_calls, 2)
+        self.assertIn(f"{app.FEED}/150.json", calls)
+
+    def test_follow_resync_never_moves_sequence_backwards(self):
+        old_status = dict(app.status)
+        self.addCleanup(lambda: (app.status.clear(), app.status.update(old_status)))
+        app.status.update(seq=100)
+        calls = []
+        seq_calls = 0
+        miss_calls = 0
+
+        def fake_http(url, *args, **kwargs):
+            nonlocal seq_calls, miss_calls
+            calls.append(url)
+            if url.endswith("/sequence.json"):
+                seq_calls += 1
+                return {"sequence": 100 if seq_calls == 1 else 99}
+            if url.endswith("/100.json"):
+                miss_calls += 1
+                if miss_calls == 1:
+                    raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+                raise SystemExit
+            raise AssertionError(url)
+
+        with mock.patch.object(app, "FEED_404_RESYNC", 6), \
+                mock.patch.object(app, "load_feed_checkpoint", return_value=None), \
+                mock.patch.object(app, "save_feed_checkpoint", return_value=None), \
+                mock.patch.object(app, "http", side_effect=fake_http), \
+                mock.patch.object(app.time, "sleep", return_value=None):
+            with self.assertRaises(SystemExit):
+                app.follow()
+        self.assertEqual(seq_calls, 2)
+        self.assertEqual(miss_calls, 2)
+        self.assertNotIn(f"{app.FEED}/99.json", calls)
+
+    def test_follow_resync_failure_does_not_stop_feed(self):
+        old_status = dict(app.status)
+        self.addCleanup(lambda: (app.status.clear(), app.status.update(old_status)))
+        app.status.update(seq=100)
+        seq_calls = 0
+        miss_calls = 0
+
+        def fake_http(url, *args, **kwargs):
+            nonlocal seq_calls, miss_calls
+            if url.endswith("/sequence.json"):
+                seq_calls += 1
+                if seq_calls == 1:
+                    return {"sequence": 100}
+                raise OSError("resync failed")
+            if url.endswith("/100.json"):
+                miss_calls += 1
+                if miss_calls == 1:
+                    raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+                raise SystemExit
+            raise AssertionError(url)
+
+        with mock.patch.object(app, "FEED_404_RESYNC", 6), \
+                mock.patch.object(app, "load_feed_checkpoint", return_value=None), \
+                mock.patch.object(app, "save_feed_checkpoint", return_value=None), \
+                mock.patch.object(app, "http", side_effect=fake_http), \
+                mock.patch.object(app.time, "sleep", return_value=None):
+            with self.assertRaises(SystemExit):
+                app.follow()
+        self.assertEqual(seq_calls, 2)
+        self.assertEqual(miss_calls, 2)
+
+
+class StateDirtyTests(Base):
+    def setUp(self):
+        super().setUp()
+        self._old_dirty = app.state_dirty.is_set()
+        app.state_dirty.clear()
+
+    def tearDown(self):
+        if self._old_dirty:
+            app.state_dirty.set()
+        else:
+            app.state_dirty.clear()
+        super().tearDown()
+
+    def test_evaluate_does_not_dirty_when_nothing_changes(self):
+        now = time.time()
+        k = full_kill(1, 1, 10, {2: [11]}, ts=now)
+        app.recent = {1: {1: k}}
+        app.active, app.ended = {}, []
+        app.evaluate(now)
+        self.assertFalse(app.state_dirty.is_set())
+
+    def test_evaluate_dirty_when_recent_expires(self):
+        now = time.time()
+        k = full_kill(1, 1, 10, {2: [11]}, ts=now - app.KEEP - 1)
+        app.recent = {1: {1: k}}
+        app.active, app.ended = {}, []
+        app.evaluate(now)
+        self.assertNotIn(1, app.recent)
+        self.assertTrue(app.state_dirty.is_set())
+
+    def test_evaluate_dirty_when_active_fight_ends(self):
+        now = time.time()
+        k = full_kill(1, 1, 10, {2: [11]}, ts=now - app.WINDOW - 1)
+        app.recent = {1: {1: k}}
+        app.active = {1: {"system": 1, "kills": {1: k}}}
+        app.ended = []
+        app.evaluate(now)
+        self.assertNotIn(1, app.active)
+        self.assertEqual(app.ended[0]["system"], 1)
+        self.assertTrue(app.state_dirty.is_set())
+
+    def test_resolve_marks_state_dirty_when_names_added(self):
+        k = full_kill(1, 1, 10, {2: [11]})
+        app.recent = {1: {1: k}}
+        app.names.clear()
+        app.pilot_names.clear()
+
+        def fake_http(url, data=None, headers=None, timeout=15, limit=2_000_000):
+            ids = json.loads(data.decode()) if isinstance(data, bytes) else []
+            return [{"id": i, "name": "Name" + str(i)} for i in ids]
+
+        with mock.patch.object(app, "http", side_effect=fake_http):
+            app.resolve()
+        self.assertTrue(app.state_dirty.is_set())
+
+
+class NameRetryCacheTests(Base):
+    def test_resolve_negative_caches_unresolved_ids(self):
+        now = time.time()
+        k = full_kill(1, 1, 10, {999: [11]}, ts=now)
+        k["attackers"] = {7}
+        k["victim"] = 8
+        app.recent = {1: {1: k}}
+        app.active = {}
+        app.names.clear()
+        app.pilot_names.clear()
+        old_retry = dict(app.name_retry)
+        self.addCleanup(lambda: (app.name_retry.clear(), app.name_retry.update(old_retry)))
+        app.name_retry.clear()
+        seen = []
+
+        def fake_http(url, data=None, headers=None, timeout=15, limit=2_000_000):
+            ids = json.loads(data.decode()) if isinstance(data, bytes) else []
+            seen.append(list(ids))
+            return [{"id": i, "name": "Name" + str(i)} for i in ids if i not in (999, 7, 8)]
+
+        with mock.patch.object(app, "http", side_effect=fake_http):
+            app.resolve()
+            requested = {i for batch in seen for i in batch}
+            self.assertIn(999, requested)
+            self.assertIn(7, requested)
+            self.assertIn(8, requested)
+            self.assertGreater(app.name_retry[999], now)
+            self.assertGreater(app.name_retry[7], now)
+            self.assertGreater(app.name_retry[8], now)
+            first_calls = len(seen)
+            app.resolve()
+            self.assertEqual(len(seen), first_calls)
+            seen.clear()
+            app.name_retry[999] = 0
+            app.resolve()
+            self.assertTrue(any(999 in batch for batch in seen))
 
 
 class PersistenceTests(Base):
