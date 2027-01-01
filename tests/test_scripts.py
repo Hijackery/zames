@@ -2,6 +2,7 @@ import base64
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -13,6 +14,23 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import app
+
+
+def bash_cmd():
+    if os.name == "nt":
+        candidate = r"C:\Program Files\Git\bin\bash.exe"
+        if Path(candidate).is_file():
+            return [candidate]
+    return ["bash"]
+
+
+def run_shell(args, **kwargs):
+    if args and args[0] == "bash":
+        args = bash_cmd() + args[1:]
+    kwargs.setdefault("stdout", subprocess.PIPE)
+    kwargs.setdefault("stderr", subprocess.PIPE)
+    kwargs.setdefault("text", True)
+    return subprocess.run(args, **kwargs)
 
 
 class FakeSSOResponse:
@@ -59,8 +77,7 @@ class SSOTests(unittest.TestCase):
 
 class ScriptSmokeTests(unittest.TestCase):
     def run_cmd(self, args, **kwargs):
-        return subprocess.run(args, cwd=str(ROOT), text=True,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs)
+        return run_shell(args, **kwargs)
 
     def test_shell_syntax(self):
         for script in ("install.sh", "bootstrap.sh", "menu.sh", "deploy.sh"):
@@ -99,6 +116,46 @@ class ScriptSmokeTests(unittest.TestCase):
             ], stdin=subprocess.DEVNULL, env=env)
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertIn("проверка без установки: OK", res.stdout)
+
+
+class InstallEnvMergeTests(unittest.TestCase):
+    def test_preserves_unknown_and_secret_keys_when_updating(self):
+        text = (ROOT / "install.sh").read_text(encoding="utf-8")
+        start = text.index("upsert_env_line()")
+        end = text.index("\n}\n", start) + 3
+        func_file = Path(tempfile.gettempdir()) / "zames_upsert_env_line.sh"
+        func_file.write_text(text[start:end], encoding="utf-8")
+        self.addCleanup(func_file.unlink, missing_ok=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            env = Path(tmp) / "zames.env"
+            env.write_text(
+                "CONTACT=old1@example.com\n"
+                "CONTACT=old2@example.com\n"
+                "DARKSIDE_PASSWORD=p@ss w'rd # not a comment\n"
+                "ALERT_WEBHOOK_URL=https://example.invalid/hook?a=b&c=d\n"
+                "ALERT_SYSTEMS=30000142,30000144\n"
+                "SSE_MAX=7\n"
+                "MAX_CONNECTIONS=9\n"
+                "CUSTOM_KEY=keep me\n",
+                encoding="utf-8",
+            )
+            script = (
+                f"source {shlex.quote(str(func_file))}\n"
+                f"upsert_env_line {shlex.quote(str(env))} CONTACT 'new contact'\n"
+                f"upsert_env_line {shlex.quote(str(env))} MIN_KILLS 42\n"
+            )
+            res = run_shell(["bash", "-c", script], text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            lines = env.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(lines.count("CONTACT=new contact"), 1)
+            self.assertEqual(lines.count("MIN_KILLS=42"), 1)
+            self.assertIn("DARKSIDE_PASSWORD=p@ss w'rd # not a comment", lines)
+            self.assertIn("ALERT_WEBHOOK_URL=https://example.invalid/hook?a=b&c=d", lines)
+            self.assertIn("ALERT_SYSTEMS=30000142,30000144", lines)
+            self.assertIn("SSE_MAX=7", lines)
+            self.assertIn("MAX_CONNECTIONS=9", lines)
+            self.assertIn("CUSTOM_KEY=keep me", lines)
 
 
 class MenuSettingsTests(unittest.TestCase):
@@ -191,9 +248,8 @@ class MenuSettingsTests(unittest.TestCase):
         run_env["WG_LOG"] = str(self.wg_log)
         if env:
             run_env.update(env)
-        return subprocess.run(["bash", str(self.harness), "-c", script] if False else ["bash", "-c", script],
-                              cwd=str(self.root), env=run_env, text=True,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        return run_shell(["bash", "-c", script], cwd=str(self.root), env=run_env,
+                             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
     def env_value(self, key):
         for line in self.env_file.read_text(encoding="utf-8").splitlines():
@@ -263,7 +319,7 @@ class DeployMigrationTests(unittest.TestCase):
             env = Path(tmp) / "zames.env"
             env.write_text("CONTACT=a@b.c\nEXCLUDE_ALLIANCES=99004804\nPORT=18080\n", encoding="utf-8")
             script = f'ENV_FILE="{env}"\n{match.group(0)}\nmigrate_legacy_exclude\n'
-            res = subprocess.run(["bash", "-c", script], text=True,
+            res = run_shell(["bash", "-c", script], text=True,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             self.assertEqual(res.returncode, 0, res.stderr)
             out = env.read_text(encoding="utf-8")
@@ -272,13 +328,13 @@ class DeployMigrationTests(unittest.TestCase):
             self.assertEqual(oct(env.stat().st_mode & 0o777), "0o600")
 
             env.write_text("EXCLUDE_ALLIANCES=99004804,123\n", encoding="utf-8")
-            res = subprocess.run(["bash", "-c", script], text=True,
+            res = run_shell(["bash", "-c", script], text=True,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertEqual(env.read_text(encoding="utf-8"), "EXCLUDE_ALLIANCES=123\n")
 
             env.write_text('EXCLUDE_ALLIANCES="123, 99004804, 456"\n', encoding="utf-8")
-            res = subprocess.run(["bash", "-c", script], text=True,
+            res = run_shell(["bash", "-c", script], text=True,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertEqual(env.read_text(encoding="utf-8"), "EXCLUDE_ALLIANCES=123,456\n")
@@ -289,7 +345,7 @@ class DeployMigrationTests(unittest.TestCase):
         self.assertIsNotNone(match)
         for raw, expected in (("99004804", ""), ("99004804,123", "123"),
                               ("123,99004804,456", "123,456"), ("123,456", "123,456")):
-            res = subprocess.run(["bash", "-c", f"{match.group(0)}\nstrip_legacy_exclude \'{raw}\'"],
+            res = run_shell(["bash", "-c", f"{match.group(0)}\nstrip_legacy_exclude \'{raw}\'"],
                                  text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertEqual(res.stdout, expected)
@@ -299,7 +355,7 @@ class DeployMigrationTests(unittest.TestCase):
         for name in ("app.py", "app.js", "app.css", "index.html"):
             self.assertIn(name, text)
         self.assertIn("--dotlan-enabled", text)
-        self.assertIn("DOTLAN_ENABLED=$DOTLAN_ENABLED", text)
+        self.assertIn('upsert_env_line "$TMP_ENV" DOTLAN_ENABLED "$DOTLAN_ENABLED"', text)
         env_example = (ROOT / "deploy/zames.env.example").read_text(encoding="utf-8")
         self.assertIn("DOTLAN_ENABLED=1", env_example)
         self.assertIn("DOTLAN_ENABLED", (ROOT / "menu.sh").read_text(encoding="utf-8"))
@@ -336,7 +392,7 @@ class DeployMigrationTests(unittest.TestCase):
                 "sync_systemd_units\n"
                 f'printf "%s" "$UNIT_BACKUP_DIR" > "{root}/backup_path"\n'
             )
-            res = subprocess.run(["bash", "-c", script], text=True,
+            res = run_shell(["bash", "-c", script], text=True,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             for unit in ("zames.service", "zames-web-guard.service", "zames-web-guard.timer"):

@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -99,6 +100,100 @@ class EnhancementEndpointTests(unittest.TestCase):
         self.assertEqual(r.status, 403)
         c.close()
 
+    def test_report_share_link_public_but_revocable(self):
+        app.sessions.clear()
+        app.sessions["tok"] = {"character_id": 1, "name": "P", "csrf": "c",
+                               "lock": threading.Lock(), "full": True}
+        c = self._server()
+        event = {"system_id": 30000142, "name": "Jita", "kills": 4}
+        c.request("POST", "/api/reports", body=json.dumps({"event": event, "kind": "f"}),
+                  headers={"Cookie": "zames_session=tok", "X-CSRF-Token": "c",
+                           "Content-Type": "application/json"})
+        r = c.getresponse()
+        rid = json.loads(r.read())["id"]
+        c.request("POST", "/api/reports/%s/share" % rid, body=json.dumps({"shared": True}),
+                  headers={"Content-Type": "application/json"})
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 401)
+        c.request("POST", "/api/reports/%s/share" % rid, body=json.dumps({"shared": True}),
+                  headers={"Cookie": "zames_session=tok", "Content-Type": "application/json"})
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 403)
+        c.request("POST", "/api/reports/%s/share" % rid, body=json.dumps({"shared": True}),
+                  headers={"Cookie": "zames_session=tok", "X-CSRF-Token": "c",
+                           "Content-Type": "application/json"})
+        r = c.getresponse()
+        made = json.loads(r.read())
+        self.assertEqual(r.status, 200)
+        self.assertTrue(made["shared"])
+        token = made["url"].rsplit("/", 1)[-1]
+        self.assertNotEqual(token, rid)
+        self.assertGreaterEqual(len(token), 16)
+        c.request("GET", "/api/reports/" + token)
+        r = c.getresponse()
+        body = json.loads(r.read())
+        self.assertEqual(r.status, 200)
+        self.assertEqual(r.getheader("Cache-Control"), "no-store")
+        self.assertEqual(body["report"]["event"]["system_id"], 30000142)
+        self.assertNotIn("id", body["report"])
+        c.request("GET", "/api/reports/" + rid)
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 401)
+        c.request("GET", "/api/fights")
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 401)
+        c.request("GET", "/r/" + token)
+        r = c.getresponse()
+        html = r.read().decode("utf-8")
+        self.assertEqual(r.status, 200)
+        self.assertIn('id="brStage"', html)
+        c.request("POST", "/api/reports/%s/share" % rid, body=json.dumps({"shared": False}),
+                  headers={"Cookie": "zames_session=tok", "X-CSRF-Token": "c",
+                           "Content-Type": "application/json"})
+        r = c.getresponse()
+        made = json.loads(r.read())
+        self.assertEqual(r.status, 200)
+        self.assertFalse(made["shared"])
+        c.request("GET", "/api/reports/" + token)
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 401)
+        c.close()
+
+
+class HealthReadinessTests(unittest.TestCase):
+    def setUp(self):
+        self.old = (app.RATE_LIMIT_PER_MIN, app.RATE_BURST, app.status.copy())
+        app.RATE_LIMIT_PER_MIN, app.RATE_BURST = 6000, 1000
+        app.rate_buckets.clear()
+        self.srv = app.BoundedThreadingHTTPServer(("127.0.0.1", 0), app.Web)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.addCleanup(self._stop)
+
+    def _stop(self):
+        self.srv.shutdown(); self.srv.server_close()
+        (app.RATE_LIMIT_PER_MIN, app.RATE_BURST, st) = self.old
+        app.status.clear(); app.status.update(st)
+        app.rate_buckets.clear()
+
+    def _get(self, path):
+        c = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=5)
+        c.request("GET", path)
+        r = c.getresponse(); body = r.read(); c.close()
+        return r.status, body
+
+    def test_healthz_is_alive_when_map_ready_even_if_feed_rate_limited(self):
+        app.status.update(last_ok=0, seq=0, map=True)
+        code, body = self._get("/healthz")
+        payload = json.loads(body)
+        self.assertEqual(code, 200)
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["map"])
+        self.assertFalse(payload["feed_ok"])
+        app.status["map"] = False
+        code, body = self._get("/healthz")
+        self.assertEqual(code, 503)
+        self.assertFalse(json.loads(body)["ok"])
+
 
 class EnhancementLogicTests(unittest.TestCase):
     def test_loss_stats_extended_periods_and_filters(self):
@@ -155,6 +250,30 @@ class EnhancementLogicTests(unittest.TestCase):
             app._alert_sent.clear(); app._alert_sent.update(old[2])
             app.ALERT_WEBHOOK_URL = old[3]
             app.ALERT_SYSTEMS = old[4]
+
+    def test_follow_retries_same_sequence_on_404(self):
+        old_status = dict(app.status)
+        self.addCleanup(lambda: (app.status.clear(), app.status.update(old_status)))
+        app.status.update(last_ok=0, seq=1, map=True)
+        calls = []
+        def fake_http(url, *a, **kw):
+            calls.append(url)
+            if url.endswith("/sequence.json"):
+                return {"sequence": 100}
+            if url.endswith("/100.json"):
+                if calls.count(url) == 1:
+                    raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+                raise SystemExit(0)
+            raise AssertionError(url)
+        with mock.patch.object(app, "load_feed_checkpoint", return_value=None), \
+                mock.patch.object(app, "save_feed_checkpoint", return_value=None), \
+                mock.patch.object(app, "http", side_effect=fake_http), \
+                mock.patch.object(app.time, "sleep", return_value=None):
+            with self.assertRaises(SystemExit):
+                app.follow()
+        self.assertTrue(calls[-1].endswith("/100.json"))
+        self.assertEqual(sum(1 for u in calls if u.endswith("/100.json")), 2)
+        self.assertTrue(any(u.endswith("/sequence.json") for u in calls))
 
     def test_cli_version(self):
         r = subprocess.run([sys.executable, str(ROOT / "app.py"), "--version"],

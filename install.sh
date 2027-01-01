@@ -122,6 +122,25 @@ read_file_value() {
         | tail -n 1 | tr -d '\r' | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//"
 }
 
+upsert_env_line() {
+    local file="$1" key="$2" value="$3" tmp
+    [ -f "$file" ] || return 1
+    tmp="$(mktemp "${file}.tmp.XXXXXX")" || return 1
+    if ! KEY="$key" VALUE="$value" awk '
+        BEGIN { done = 0 }
+        $0 ~ "^[[:space:]]*" ENVIRON["KEY"] "=" {
+            if (!done) { print ENVIRON["KEY"] "=" ENVIRON["VALUE"]; done = 1 }
+            next
+        }
+        { print }
+        END { if (!done) print ENVIRON["KEY"] "=" ENVIRON["VALUE"] }
+    ' "$file" > "$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    mv "$tmp" "$file"
+}
+
 clean_value() {
     case "${1:-}" in
         ""|CHANGE_ME|/CHANGE_ME|you@example.com) : ;;
@@ -325,6 +344,11 @@ EVE_CLIENT_ID="${OPT_SSO_ID:-${EVE_CLIENT_ID:-$(clean_value "$(read_file_value "
 EVE_CLIENT_SECRET="${OPT_SSO_SECRET:-${EVE_CLIENT_SECRET:-$(clean_value "$(read_file_value "$ENV_FILE" EVE_CLIENT_SECRET)")}}"
 EVE_REDIRECT_URI="${OPT_SSO_REDIRECT:-${EVE_REDIRECT_URI:-$(clean_value "$(read_file_value "$ENV_FILE" EVE_REDIRECT_URI)")}}"
 PUBLIC_URL="${OPT_SSO_PUBLIC:-${PUBLIC_URL:-$(clean_value "$(read_file_value "$ENV_FILE" PUBLIC_URL)")}}"
+DARKSIDE_PASSWORD="${DARKSIDE_PASSWORD:-$(read_file_value "$ENV_FILE" DARKSIDE_PASSWORD)}"
+ALERT_WEBHOOK_URL="${ALERT_WEBHOOK_URL:-$(read_file_value "$ENV_FILE" ALERT_WEBHOOK_URL)}"
+ALERT_SYSTEMS="${ALERT_SYSTEMS:-$(read_file_value "$ENV_FILE" ALERT_SYSTEMS)}"
+SSE_MAX="${SSE_MAX:-$(read_file_value "$ENV_FILE" SSE_MAX)}"
+MAX_CONNECTIONS="${MAX_CONNECTIONS:-$(read_file_value "$ENV_FILE" MAX_CONNECTIONS)}"
 
 run_wizard() {
     local detected def_server def_service def_port def_window def_keep answer
@@ -693,23 +717,32 @@ fi
 {
     echo "# $HEADER"
     echo "# Do not commit this file. Settings and secrets live outside the repository."
-    echo "CONTACT=$CONTACT"
-    echo "PORT=$PORT"
-    echo "MIN_KILLS=$MIN_KILLS"
-    echo "MIN_PILOTS=$MIN_PILOTS"
-    echo "GANG_MIN=$GANG_MIN"
-    echo "GANG_MAX=$GANG_MAX"
-    echo "FIGHT_WINDOW=$FIGHT_WINDOW"
-    echo "KEEP=$KEEP"
-    echo "BACKFILL=$BACKFILL"
-    echo "MAX_SESSIONS=$MAX_SESSIONS"
-    echo "EXCLUDE_ALLIANCES=$EXCLUDE_ALLIANCES"
-    echo "DOTLAN_ENABLED=$DOTLAN_ENABLED"
-    echo "EVE_CLIENT_ID=$EVE_CLIENT_ID"
-    echo "EVE_CLIENT_SECRET=$EVE_CLIENT_SECRET"
-    echo "EVE_REDIRECT_URI=$EVE_REDIRECT_URI"
-    echo "PUBLIC_URL=$PUBLIC_URL"
+    if [ -f "$ENV_FILE" ]; then
+        cat "$ENV_FILE"
+    fi
 } > "$TMP_ENV"
+
+upsert_env_line "$TMP_ENV" CONTACT "$CONTACT"
+upsert_env_line "$TMP_ENV" PORT "$PORT"
+upsert_env_line "$TMP_ENV" MIN_KILLS "$MIN_KILLS"
+upsert_env_line "$TMP_ENV" MIN_PILOTS "$MIN_PILOTS"
+upsert_env_line "$TMP_ENV" GANG_MIN "$GANG_MIN"
+upsert_env_line "$TMP_ENV" GANG_MAX "$GANG_MAX"
+upsert_env_line "$TMP_ENV" FIGHT_WINDOW "$FIGHT_WINDOW"
+upsert_env_line "$TMP_ENV" KEEP "$KEEP"
+upsert_env_line "$TMP_ENV" BACKFILL "$BACKFILL"
+upsert_env_line "$TMP_ENV" MAX_SESSIONS "$MAX_SESSIONS"
+upsert_env_line "$TMP_ENV" EXCLUDE_ALLIANCES "$EXCLUDE_ALLIANCES"
+upsert_env_line "$TMP_ENV" DOTLAN_ENABLED "$DOTLAN_ENABLED"
+upsert_env_line "$TMP_ENV" EVE_CLIENT_ID "$EVE_CLIENT_ID"
+upsert_env_line "$TMP_ENV" EVE_CLIENT_SECRET "$EVE_CLIENT_SECRET"
+upsert_env_line "$TMP_ENV" EVE_REDIRECT_URI "$EVE_REDIRECT_URI"
+upsert_env_line "$TMP_ENV" PUBLIC_URL "$PUBLIC_URL"
+upsert_env_line "$TMP_ENV" DARKSIDE_PASSWORD "$DARKSIDE_PASSWORD"
+upsert_env_line "$TMP_ENV" ALERT_WEBHOOK_URL "$ALERT_WEBHOOK_URL"
+upsert_env_line "$TMP_ENV" ALERT_SYSTEMS "$ALERT_SYSTEMS"
+[ -n "$SSE_MAX" ] && upsert_env_line "$TMP_ENV" SSE_MAX "$SSE_MAX"
+[ -n "$MAX_CONNECTIONS" ] && upsert_env_line "$TMP_ENV" MAX_CONNECTIONS "$MAX_CONNECTIONS"
 
 {
     echo "# $HEADER"

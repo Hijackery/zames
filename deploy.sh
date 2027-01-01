@@ -9,7 +9,7 @@ UNIT_BACKUP_DIR=""
 ENV_FILE="${ZAMES_ENV_FILE:-/etc/zames/zames.env}"
 
 # Цвета только в терминале; NO_COLOR отключает их вручную.
-if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ -z "${TERM:-dumb}" ]; then
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != "dumb" ]; then
     C_RESET=$'\033[0m'; C_BOLD=$'\033[1m'; C_DIM=$'\033[2m'
     C_RED=$'\033[31m'; C_GREEN=$'\033[32m'; C_CYAN=$'\033[36m'
 else
@@ -145,7 +145,7 @@ if [ "$new" = "$old" ]; then
     ok "обновлений нет · $old"
     step "Проверяю службу"
     systemctl is-active --quiet "$SERVICE" || die "$SERVICE is not active"
-    wait_health 5 || die "$SERVICE is not healthy"
+    wait_health 20 || die "$SERVICE is not healthy"
     ok "служба $SERVICE активна, healthcheck пройден"
     printf '\n%s✔ Уже установлена последняя версия.%s\n\n' "$C_GREEN" "$C_RESET"
     exit 0

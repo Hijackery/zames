@@ -400,7 +400,7 @@ edit_deploy_setting() {
 
 show_settings_menu() {
     load_port
-    local contact min_kills min_pilots gang_min gang_max fight_window keep backfill max_sessions exclude dotlan
+    local contact min_kills min_pilots gang_min gang_max fight_window keep backfill max_sessions exclude dotlan sse_max
     local sso_id sso_secret redirect public_url darkside domain server service web_config nginx_mode tls_cert tls_key
     local fw_min keep_h backfill_min
     contact="$(read_file_value "$ENV_FILE" CONTACT)"
@@ -412,6 +412,7 @@ show_settings_menu() {
     keep="$(read_file_value "$ENV_FILE" KEEP)"
     backfill="$(read_file_value "$ENV_FILE" BACKFILL)"
     max_sessions="$(read_file_value "$ENV_FILE" MAX_SESSIONS)"
+sse_max="$(read_file_value "$ENV_FILE" SSE_MAX)"
     exclude="$(read_file_value "$ENV_FILE" EXCLUDE_ALLIANCES)"
     dotlan="$(read_file_value "$ENV_FILE" DOTLAN_ENABLED)"
     sso_id="$(read_file_value "$ENV_FILE" EVE_CLIENT_ID)"
@@ -446,6 +447,7 @@ show_settings_menu() {
     echo " 8) История потерь, часов:    $keep_h"
     echo " 9) Догрузка истории, минут:  $backfill_min"
     echo "10) Максимум сессий:          $max_sessions"
+echo "11) Максимум SSE-соединений:  ${sse_max:-<не задан>}"
     echo "11) Исключённые альянсы:      ${exclude:-<нет>}"
     echo
     echo "-- Вход через EVE (SSO) --"
@@ -512,6 +514,7 @@ edit_settings() {
             21) edit_deploy_setting ZAMES_TLS_KEY "TLS ключ (- очистить)" optional_path ;;
             22) edit_env_setting DOTLAN_ENABLED "Обогащение Dotlan/ESI (1/0)" int 0 1 ;;
             23) edit_env_setting DARKSIDE_PASSWORD "Пароль полного доступа DarkSide (- очистить)" secret ;;
+24) edit_env_setting SSE_MAX "Максимум SSE-соединений" int 1 100000 ;;
             *) echo "Неверный выбор." ;;
         esac
     done

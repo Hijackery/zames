@@ -1,4 +1,5 @@
 import gzip, http.client, json, os, sys, tempfile, threading, time, unittest
+import urllib.error
 from collections import Counter
 from unittest import mock
 from pathlib import Path
@@ -156,6 +157,28 @@ class BattleSidesTests(Base):
         # pilots list contains lost pilot
         self.assertTrue(any(p["id"] == 9 and p["lost"] for p in alpha["pilots"]))
 
+    def test_battle_sides_counts_isk_once_for_merged_attacker_alliances(self):
+        k = full_kill(1, 1, 10, {2: [11], 3: [12], 4: [13]}, isk=3000)
+        k["victim"] = 9
+        app.pilot_names[9] = "Victim Nine"
+        app.names[4] = "Delta"
+        sides = app.battle_sides([k])
+        self.assertEqual(sum(s["isk_destroyed"] for s in sides), 3000)
+        self.assertTrue(any(s["isk_destroyed"] == 3000 and s["name"].startswith("Bravo") for s in sides))
+
+    def test_battle_sides_mixed_corp_and_alliance_victims(self):
+        k1 = full_kill(1, 0, 10, {2: [11]}, v_corp=500)
+        k2 = full_kill(2, 1, 11, {2: [12]}, v_corp=600)
+        sides = app.battle_sides([k1, k2])
+        self.assertTrue(len(sides) >= 2)
+
+    def test_battle_sides_groups_unaligned_victims_by_corporation(self):
+        k1 = full_kill(1, 0, 10, {2: [11]}, v_corp=500)
+        k2 = full_kill(2, 0, 11, {3: [12]}, v_corp=600)
+        sides = app.battle_sides([k1, k2])
+        unaligned = [s for s in sides if s["name"] == "Без альянса"]
+        self.assertEqual(len(unaligned), 2)
+
     def test_battle_sides_keeps_damage_and_damage_taken(self):
         k = full_kill(1, 1, 10, {2: [11]}, v_corp=500, att_corps={2: {600}})
         k["victim"] = 9
@@ -188,6 +211,40 @@ class BattleSidesTests(Base):
         row = next(p for p in alpha["pilots"] if p["id"] == 9)
         self.assertEqual(row["damage"], 700)
         self.assertTrue(row["lost"])
+
+    def test_battle_sides_lists_all_pilot_ships_without_duplicates(self):
+        k1 = full_kill(1, 1, 10, {1: [11]}, isk=1000, v_corp=500, att_corps={1: {500}})
+        k1["victim"] = 9
+        k1["att_pilots"] = {1: [
+            {"id": 9, "corp": 500, "ship": 10, "damage": 700},
+            {"id": 9, "corp": 500, "ship": 11, "damage": 200},
+            {"id": 7, "corp": 500, "ship": 11, "damage": 300},
+        ]}
+        k2 = full_kill(2, 1, 11, {1: [12]}, isk=2000, v_corp=501, att_corps={1: {501}})
+        k2["victim"] = 8
+        k2["att_pilots"] = {1: [
+            {"id": 9, "corp": 501, "ship": 12, "damage": 400},
+            {"id": 9, "corp": 501, "ship": 11, "damage": 100},
+            {"id": 7, "corp": 501, "ship": 12, "damage": 250},
+        ]}
+        app.pilot_names.update({7: "Pilot Seven", 8: "Pilot Eight", 9: "Pilot Nine"})
+        app.names.update({500: "Corp A", 501: "Corp B"})
+        sides = app.battle_sides([k1, k2])
+        alpha = next(s for s in sides if s["name"] == "Alpha")
+        row9 = next(p for p in alpha["pilots"] if p["id"] == 9)
+        self.assertTrue(row9["lost"])
+        self.assertEqual(row9["ship_id"], 10)
+        self.assertEqual([s["id"] for s in row9["ships"]], [10, 11, 12])
+        self.assertEqual([s["name"] for s in row9["ships"]], ["ShipA", "ShipB", "ShipC"])
+        self.assertEqual([s["lost"] for s in row9["ships"]], [True, False, False])
+        self.assertEqual(row9["ships"][0]["isk"], 1000)
+        self.assertEqual(row9["ships"][0]["kill_id"], 1)
+        self.assertEqual(row9["ships"][1]["isk"], 0)
+        self.assertIsNone(row9["ships"][1]["kill_id"])
+        row7 = next(p for p in alpha["pilots"] if p["id"] == 7)
+        self.assertFalse(row7["lost"])
+        self.assertEqual([s["id"] for s in row7["ships"]], [11, 12])
+        self.assertTrue(all(not s["lost"] for s in row7["ships"]))
 
     def test_battle_sides_uses_current_fight_evidence_not_global_affinity(self):
         kills = [full_kill(1, 1, 10, {2: [11]}, v_corp=500, att_corps={2: {600}})]
@@ -225,6 +282,83 @@ class BattleSidesTests(Base):
         heat = app.heat_by(1_800_000_100.0)["30"]
         self.assertEqual(heat[0][1], 2)
         self.assertEqual(heat[0][3], 1)
+
+
+class FeedTests(Base):
+    def test_follow_keeps_sequence_on_404_and_uses_backoff(self):
+        calls = []
+
+        def fake_http(url, *args, **kwargs):
+            calls.append(url)
+            if url.endswith("/sequence.json"):
+                return {"sequence": 100}
+            if url.endswith("/100.json"):
+                return {}
+            raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+
+        def fake_sleep(sec):
+            if sec >= 6:
+                raise SystemExit
+
+        with mock.patch.object(app, "load_feed_checkpoint", return_value=None), \
+                mock.patch.object(app, "save_feed_checkpoint", return_value=None), \
+                mock.patch.object(app, "http", side_effect=fake_http), \
+                mock.patch.object(app.time, "sleep", side_effect=fake_sleep):
+            app.status["seq"] = 100
+            t = threading.Thread(target=app.follow, daemon=True)
+            t.start()
+            t.join(timeout=2)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(app.status["seq"], 100)
+        self.assertEqual(calls.count(f"{app.FEED}/101.json"), 1)
+        self.assertEqual(calls.count(f"{app.FEED}/sequence.json"), 1)
+
+    def test_follow_starts_from_next_sequence_after_checkpoint(self):
+        calls = []
+
+        def fake_http(url, *args, **kwargs):
+            calls.append(url)
+            raise SystemExit
+
+        with mock.patch.object(app, "load_feed_checkpoint", return_value=100), \
+                mock.patch.object(app, "save_feed_checkpoint", return_value=None), \
+                mock.patch.object(app, "http", side_effect=fake_http):
+            with self.assertRaises(SystemExit):
+                app.follow()
+        self.assertEqual(calls[0], f"{app.FEED}/101.json")
+        self.assertNotIn(f"{app.FEED}/100.json", calls)
+
+    def test_follow_does_not_resync_on_404(self):
+        calls = []
+        seq_calls = 0
+        last_url = []
+
+        def fake_http(url, *args, **kwargs):
+            nonlocal seq_calls
+            calls.append(url)
+            last_url.append(url)
+            if url.endswith("/sequence.json"):
+                seq_calls += 1
+                return {"sequence": 100}
+            if url.endswith("/100.json"):
+                raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+            raise AssertionError(url)
+
+        def fake_sleep(sec):
+            if sec >= 6:
+                raise SystemExit
+
+        with mock.patch.object(app, "load_feed_checkpoint", return_value=None), \
+                mock.patch.object(app, "save_feed_checkpoint", return_value=None), \
+                mock.patch.object(app, "http", side_effect=fake_http), \
+                mock.patch.object(app.time, "sleep", side_effect=fake_sleep):
+            app.status["seq"] = 100
+            t = threading.Thread(target=app.follow, daemon=True)
+            t.start()
+            t.join(timeout=2)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(seq_calls, 1)
+        self.assertEqual(calls.count(f"{app.FEED}/100.json"), 1)
 
 
 class PersistenceTests(Base):
@@ -379,6 +513,28 @@ class SecurityTests(Base):
         self.assertEqual(app.client_ip("127.0.0.1", {"X-Real-IP": "8.8.8.8"}), "8.8.8.8")
         self.assertEqual(app.client_ip("9.9.9.9", {"X-Real-IP": "8.8.8.8"}), "9.9.9.9")
         self.assertEqual(app.client_ip("127.0.0.1", {"X-Real-IP": "bad"}), "127.0.0.1")
+
+    def test_metrics_requires_direct_local_or_full(self):
+        app.RATE_LIMIT_PER_MIN, app.RATE_BURST = 600, 100
+        app.rate_buckets.clear()
+        srv = app.BoundedThreadingHTTPServer(("127.0.0.1", 0), app.Web)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
+        port = srv.server_address[1]
+
+        def get(headers=None):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request("GET", "/metrics", headers=headers or {})
+            r = c.getresponse(); body = r.read(); c.close()
+            return r.status, body
+
+        self.assertEqual(get()[0], 200)
+        self.assertEqual(get({"X-Real-IP": "203.0.113.9"})[0], 403)
+        self.assertEqual(get({"X-Forwarded-For": "203.0.113.9"})[0], 403)
+        app.sessions["tok"] = {"character_id": 1, "name": "P", "csrf": "c",
+                               "lock": threading.Lock(), "full": True}
+        self.addCleanup(app.sessions.pop, "tok", None)
+        self.assertEqual(get({"Cookie": "zames_session=tok", "X-Real-IP": "203.0.113.9"})[0], 200)
 
     def test_web_headers_and_rate_limit_response(self):
         app.RATE_LIMIT_PER_MIN, app.RATE_BURST = 60, 1
@@ -1222,12 +1378,71 @@ class AccessGateTests(unittest.TestCase):
 
 
 class StaticUiContractTests(unittest.TestCase):
+    def test_filter_changes_do_not_rewrite_url(self):
+        root = Path(__file__).resolve().parent.parent
+        js = (root / "app.js").read_text(encoding="utf-8")
+
+        def call(marker):
+            start = js.index(marker)
+            k = js.index("(", start + len(marker))
+            depth, quote = 0, None
+            while k < len(js):
+                ch = js[k]
+                if quote:
+                    if ch == "\\":
+                        k += 2
+                        continue
+                    if ch == quote:
+                        quote = None
+                elif ch in "\"'`":
+                    quote = ch
+                elif ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                    if depth == 0:
+                        return js[start:k + 1]
+                k += 1
+            raise AssertionError("unbalanced call: " + marker)
+
+        markers = (
+            "$('fShip').addEventListener", "$('fCamps').addEventListener",
+            "$('fDark').addEventListener", "$('fPilots').addEventListener",
+            "$('fKills').addEventListener", "$('fIsk').addEventListener",
+            "$('fPeriod').addEventListener", "$('fRegion').addEventListener",
+            "$('fAlly').addEventListener", "$('clearFilter').addEventListener",
+            "$('presetList').addEventListener", "radiusEl.addEventListener",
+            "if(fCapitalEl) fCapitalEl.addEventListener",
+            "if(fCorpEl) fCorpEl.addEventListener",
+            "if($('useMe')) $('useMe').addEventListener",
+        )
+        for marker in markers:
+            self.assertNotIn("syncUrl", call(marker), marker)
+
+        blocks = (
+            ("function applyRadius(){", "function clearFilter(){"),
+            ("function clearFilter(){", "function syncUrl(){"),
+            ("function pickOrigin(id){", "function pickSuggestion(it){"),
+            ("function applyFilterState(f){", "function applyPreset(index){"),
+            ("function applyPreset(index){", "function deletePreset(index){"),
+            ("function applyQuickFilter(type,value){", "function showEventOnMap(id){"),
+        )
+        for start_marker, end_marker in blocks:
+            start = js.index(start_marker)
+            end = js.index(end_marker, start)
+            self.assertNotIn("syncUrl", js[start:end], start_marker)
+
+        self.assertIn("function syncUrl(){", js)
+        self.assertIn("q.set('nd','1')", js)
+        self.assertIn("history.replaceState", js)
+        self.assertIn("syncUrl();panel();requestDraw();", js)
+
     def test_ui_has_dark_side_toggle_battle_sides_and_map_popup(self):
         root = Path(__file__).resolve().parent.parent
         html = (root / "index.html").read_text(encoding="utf-8")
         js = (root / "app.js").read_text(encoding="utf-8")
         css = (root / "app.css").read_text(encoding="utf-8")
-        for needle in ('id="fDark"', "99004804", 'href="app.css"', 'src="app.js"',
+        for needle in ('id="fDark"', "99004804", 'href="/app.css"', 'src="/app.js"',
                        "DarkSide", "mapTableWrap", 'tabindex="-1"',
                        'id="filterPanel"', 'id="filterScrim"',
 'id="ticker"', 'id="tickerGroupClone" aria-hidden="true" inert',
@@ -1235,13 +1450,13 @@ class StaticUiContractTests(unittest.TestCase):
                        'id="toast"', 'role="tablist"',
                        'id="fCamps"', 'id="statCamps"', 'id="statusPop"', 'aria-controls="statusPop"',
                        'id="fCorp"', 'id="statsChart"', 'id="statsLocked"', 'id="statsUnlock"',
-                       'id="calmBtn"', 'id="toMap"', 'id="useMe"',
+                       'id="toMap"', 'id="useMe"',
                        'id="mapFull"', 'title="Карта на весь экран"', 'id="mapFilter"',
                        'id="brandHome" href="/"',
                        'id="fCapital"', 'id="capNote"', 'class="filter-fold" open',
                        'id="helpModal"', 'id="helpBackdrop"', 'id="helpClose"',
                        'id="whSearch"', 'id="whTimeline"', 'id="whBanner"',
-                       'id="hotspotPanel"', 'id="langToggle"',
+                       'id="hotspotPanel"', 'id="langToggle"', 'data-i18n="title"', 'data-i18n-title="zoomIn"',
                        'id="legendToggle"', 'id="legendBody"',
                        'class="mode-switch"', 'class="wh-search"', 'class="wh-banner"',
                        'class="ship-filter-row"', 'class="filter-block-title"',
@@ -1277,7 +1492,7 @@ class StaticUiContractTests(unittest.TestCase):
                        "st.eve", "PLEX", "Ущерб", "function toggleMapFull", "function syncMapFull",
                        "fullscreenchange", "requestFullscreen", "mountFilterForFullscreen",
                        "function toggleMapFull", "TICKER_CATS", "tickerCatOf", "syncTickerCats",
-                       "watchedSystems", "exportReportCsv", "renderHotspots", "applyLang",
+                       "watchedSystems", "exportReportCsv", "renderHotspots", "applyLang", "uiLang", "zames-lang",
                        "pilots_lost",
                        "zames-ticker-cats-v1", "Рекорд", "Альянсы", "cat:'news'",
                        "function syncCapitals", "function capitalInfo", "function eventCapCount",

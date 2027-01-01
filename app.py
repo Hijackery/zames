@@ -1,5 +1,5 @@
 """Замес: веб-страница о крупных боях в EVE Online. Только stdlib."""
-import atexit, base64, gzip, hashlib, html as html_lib, ipaddress, json, math, os, re, secrets, signal, sys, threading, time, urllib.error, urllib.request, xml.etree.ElementTree as ET
+import atexit, base64, gzip, hashlib, html as html_lib, ipaddress, json, math, os, re, secrets, signal, socket, sys, threading, time, urllib.error, urllib.request, xml.etree.ElementTree as ET
 from collections import Counter
 from datetime import datetime, timezone
 from http.cookies import SimpleCookie
@@ -9,11 +9,13 @@ from urllib.parse import urlencode, urljoin, urlparse, parse_qs
 FEED = "https://r2z2.zkillboard.com/ephemeral"
 ESI = "https://esi.evetech.net"
 CONTACT = os.getenv("CONTACT", "no-contact").strip() or "no-contact"
-UA = "zames/0.2 (" + CONTACT + ")"
+APP_VERSION = os.getenv("APP_VERSION", "2.0").strip() or "2.0"
+UA = f"zames/{APP_VERSION} (+https://github.com/Hijackery/zames; {CONTACT})"
 SDE = "https://sde.evetech.net/tranquility/latest/"
 WINDOW = int(os.getenv("FIGHT_WINDOW", 15 * 60))
 KEEP = int(os.getenv("KEEP", 6 * 60 * 60))
-BACKFILL = int(os.getenv("BACKFILL", 600))
+BACKFILL = int(os.getenv("BACKFILL", 120))
+FEED_404_RESYNC = 30
 MIN_KILLS = int(os.getenv("MIN_KILLS", 10))
 MIN_PILOTS = int(os.getenv("MIN_PILOTS", 20))
 GANG_MIN = int(os.getenv("GANG_MIN", 3))
@@ -79,7 +81,7 @@ MAX_AUTH_STATES = 1000
 RATE_LIMIT_PER_MIN = max(1, int(os.getenv("RATE_LIMIT_PER_MIN", "120")))
 RATE_BURST = max(1, int(os.getenv("RATE_BURST", "60")))
 MAX_CONNECTIONS = max(1, int(os.getenv("MAX_CONNECTIONS", "64")))
-SSE_MAX = max(1, int(os.getenv("SSE_MAX", str(max(1, MAX_CONNECTIONS // 4)))))
+SSE_MAX = max(2, int(os.getenv("SSE_MAX", str(max(2, MAX_CONNECTIONS // 2)))))
 SSE_SECONDS = max(5, int(os.getenv("SSE_SECONDS", 120)))
 STATE_FILE = os.getenv("ZAMES_STATE_FILE", "").strip()
 if not STATE_FILE:
@@ -101,7 +103,6 @@ EVE_CLIENT_ID = os.getenv("EVE_CLIENT_ID", "").strip()
 EVE_CLIENT_SECRET = os.getenv("EVE_CLIENT_SECRET", "").strip()
 EVE_REDIRECT_URI = os.getenv("EVE_REDIRECT_URI", "").strip()
 PUBLIC_URL = os.getenv("PUBLIC_URL", "").strip().rstrip("/")
-APP_VERSION = "2.0"
 APP_CHANGELOG = [
     {"version": "2.0", "title": "Сохранённые отчёты, периоды статистики и настройки",
      "items": ["Сохраняемые ссылки на Battle report (/r/<id>)", "Статистика за 6 ч, 24 ч и 7 дней",
@@ -118,7 +119,7 @@ DARKSIDE_PASSWORD = os.getenv("DARKSIDE_PASSWORD", "").strip()
 DARKSIDE_MAX_FAILS = max(1, int(os.getenv("DARKSIDE_MAX_FAILS", 5)))
 DARKSIDE_FAIL_WINDOW = max(30, int(os.getenv("DARKSIDE_FAIL_WINDOW", 300)))
 MAX_BODY = max(1024, int(os.getenv("MAX_BODY", 64 * 1024)))
-MAX_REPORT_BODY = max(4096, int(os.getenv("MAX_REPORT_BODY", 1024 * 1024)))
+MAX_REPORT_BODY = max(4096, int(os.getenv("MAX_REPORT_BODY", 64 * 1024 * 1024)))
 REPORT_TTL = max(3600, int(os.getenv("REPORT_TTL", 30 * 86400)))
 REPORT_MAX = max(10, int(os.getenv("REPORT_MAX", 500)))
 ALERT_WEBHOOK_URL = os.getenv("ALERT_WEBHOOK_URL", "").strip()
@@ -921,12 +922,18 @@ def _sanitize_report(v, depth=0):
             if i >= 500:
                 break
             key = str(k)[:80].replace("<", "‹").replace(">", "›")
+            if key.lower() in {"url", "dotlan_url"} and isinstance(val, str):
+                try:
+                    if urlparse(val).scheme != "https":
+                        continue
+                except Exception:
+                    continue
             out[key] = _sanitize_report(val, depth + 1)
         return out
     return None
 
 
-def save_report(event, kind="f", now=None):
+def save_report(event, kind="f", now=None, manual=None):
     now = time.time() if now is None else now
     if not isinstance(event, dict):
         return None
@@ -955,7 +962,17 @@ def save_report(event, kind="f", now=None):
         while len(reports) >= REPORT_MAX:
             oldest = min(reports, key=lambda k: float((reports[k] or {}).get("created") or 0))
             reports.pop(oldest, None)
-        reports[rid] = {"id": rid, "created": now, "system_id": sid, "kind": kind, "event": event}
+        rec = {"id": rid, "created": now, "system_id": sid, "kind": kind, "event": event}
+        if isinstance(manual, dict):
+            rec["manual"] = _sanitize_report(manual)
+            rec["updated"] = now
+            rec["refreshed"] = now
+            try:
+                end_ts = _parse_report_time(rec["manual"].get("end"))
+            except Exception:
+                end_ts = None
+            rec["live"] = bool(end_ts and end_ts > now)
+        reports[rid] = rec
         _reports_save()
     return rid
 
@@ -976,7 +993,253 @@ def get_report(rid, now=None):
             except Exception:
                 pass
             return None
+        changed = False
+        try:
+            if _rebuild_manual(rec, force=False, now=now):
+                changed = True
+        except Exception:
+            pass
+        if changed:
+            try:
+                _reports_save()
+            except Exception:
+                pass
         return rec
+
+
+def get_shared_report(token, now=None):
+    now = time.time() if now is None else now
+    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{6,32}", token):
+        return None
+    with lock:
+        reports = _reports_load()
+        for key, rec in list(reports.items()):
+            if not isinstance(rec, dict):
+                continue
+            share = rec.get("share")
+            if not isinstance(share, str) or not secrets.compare_digest(share, token):
+                continue
+            if now - float(rec.get("created") or 0) > REPORT_TTL:
+                reports.pop(key, None)
+                try:
+                    _reports_save()
+                except Exception:
+                    pass
+                return None
+            changed = False
+            try:
+                if _rebuild_manual(rec, force=False, now=now):
+                    changed = True
+            except Exception:
+                pass
+            if changed:
+                try:
+                    _reports_save()
+                except Exception:
+                    pass
+            return rec
+    return None
+
+
+def _rebuild_manual(rec, force=False, now=None):
+    """Rebuild a time-range report from current kills. Future end time = live report."""
+    meta = rec.get("manual") if isinstance(rec, dict) else None
+    if not isinstance(meta, dict):
+        return False
+    now = time.time() if now is None else now
+    start_ts = _parse_report_time(meta.get("start"))
+    end_ts = _parse_report_time(meta.get("end"))
+    if start_ts is None or end_ts is None or end_ts <= start_ts:
+        return False
+    live = end_ts > now
+    if not force and not live:
+        return False
+    built = float(rec.get("refreshed") or 0)
+    if not force and now - built < 5:
+        return False
+    sid = int(meta.get("system_id") or rec.get("system_id") or 0)
+    if not valid_id(sid):
+        return False
+    eff_end = min(end_ts, now)
+    kills = collect_report_kills(sid, start_ts, eff_end)
+    if not kills:
+        if not live:
+            return False
+        prev = rec.get("event") if isinstance(rec.get("event"), dict) else {}
+        if prev.get("kill_list"):
+            return False
+    try:
+        report = view({"system": sid, "kills": {k.get("id"): k for k in kills}, "ended": eff_end})
+    except Exception:
+        return False
+    report["title"] = str(meta.get("title") or rec.get("title") or "Battle report").strip() or "Battle report"
+    report["start"] = _report_iso(start_ts)
+    report["end"] = _report_iso(end_ts)
+    report["notes"] = str(meta.get("notes") or "")
+    rec["event"] = _sanitize_report(report)
+    rec["system_id"] = sid
+    rec["updated"] = now
+    rec["refreshed"] = now
+    rec["live"] = live
+    return True
+
+
+def _report_rec_by_key(reports, key):
+    rec = reports.get(key)
+    if isinstance(rec, dict):
+        return rec
+    for r in reports.values():
+        if isinstance(r, dict) and isinstance(r.get("share"), str) and secrets.compare_digest(r["share"], key):
+            return r
+    return None
+
+
+def update_report(key, data, now=None):
+    now = time.time() if now is None else now
+    if not isinstance(data, dict):
+        return None, "Неверные данные отчёта"
+    if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{6,32}", key):
+        return None, "Отчёт не найден"
+    with lock:
+        reports = _reports_load()
+        rec = _report_rec_by_key(reports, key)
+        if not isinstance(rec, dict) or now - float(rec.get("created") or 0) > REPORT_TTL:
+            return None, "Отчёт не найден"
+        kind = rec.get("kind")
+        ev = rec.get("event") if isinstance(rec.get("event"), dict) else {}
+        meta = rec.get("manual") if isinstance(rec.get("manual"), dict) else None
+        title = str(data.get("title") if data.get("title") is not None
+                    else (meta or {}).get("title") or ev.get("title") or "Battle report").strip()[:120] or "Battle report"
+        notes = str(data.get("notes") if data.get("notes") is not None
+                    else (meta or {}).get("notes") or ev.get("notes") or "")[:1000]
+        has_time = any(k in data for k in ("start", "end")) or meta is not None
+        if kind == "c" and not has_time:
+            ev["title"] = title
+            ev["notes"] = notes
+            rec["event"] = _sanitize_report(ev)
+            rec["updated"] = now
+            _reports_save()
+            return rec, None
+        start_raw = data.get("start") if data.get("start") is not None else (meta or {}).get("start")
+        end_raw = data.get("end") if data.get("end") is not None else (meta or {}).get("end")
+        if start_raw is None or end_raw is None:
+            return None, "Укажите начало и конец интервала"
+        start_ts = _parse_report_time(start_raw)
+        end_ts = _parse_report_time(end_raw)
+        if start_ts is None or end_ts is None:
+            return None, "Неверный формат времени"
+        if end_ts <= start_ts:
+            return None, "Конец должен быть позже начала"
+        if start_ts < now - KEEP:
+            return None, ("Интервал старше доступного диапазона "
+                          f"({KEEP // 3600} ч). Доступно с {_report_iso(now - KEEP)}")
+        sid = int((meta or {}).get("system_id") or rec.get("system_id") or 0)
+        if not valid_id(sid):
+            return None, "Система не найдена"
+        new_meta = {"system_id": sid, "start": _report_iso(start_ts), "end": _report_iso(end_ts),
+                    "title": title, "notes": notes}
+        same_window = bool(meta) and _parse_report_time(meta.get("start")) == start_ts and _parse_report_time(meta.get("end")) == end_ts
+        if data.get("refresh") and same_window and ev:
+            rec["manual"] = new_meta
+            rebuilt = False
+            try:
+                rebuilt = _rebuild_manual(rec, force=True, now=now)
+            except Exception:
+                rebuilt = False
+            if not rebuilt:
+                ev2 = dict(ev)
+                ev2["title"] = title
+                ev2["notes"] = notes
+                rec["event"] = _sanitize_report(ev2)
+            rec["updated"] = now
+            rec["refreshed"] = now
+            rec["live"] = end_ts > now
+            _reports_save()
+            return rec, None
+        report, err = build_manual_report(new_meta, allow_empty=True, now=now)
+        if err:
+            return None, err
+        rec["manual"] = {"system_id": report["system_id"], "start": report["start"],
+                         "end": report["end"], "title": title, "notes": notes}
+        rec["event"] = _sanitize_report(report)
+        rec["system_id"] = report["system_id"]
+        rec["kind"] = "f"
+        rec["updated"] = now
+        rec["refreshed"] = now
+        rec["live"] = end_ts > now
+        _reports_save()
+        return rec, None
+
+
+def list_reports(now=None):
+    now = time.time() if now is None else now
+    with lock:
+        reports = _reports_load()
+        changed = False
+        out = []
+        for key in list(reports):
+            rec = reports.get(key)
+            if not isinstance(rec, dict) or now - float(rec.get("created") or 0) > REPORT_TTL:
+                reports.pop(key, None)
+                changed = True
+                continue
+            if isinstance(rec.get("manual"), dict):
+                try:
+                    if _rebuild_manual(rec, force=False, now=now):
+                        changed = True
+                except Exception:
+                    pass
+            ev = rec.get("event") if isinstance(rec.get("event"), dict) else {}
+            meta = rec.get("manual") if isinstance(rec.get("manual"), dict) else {}
+            out.append({"id": key, "created": rec.get("created"),
+                        "updated": rec.get("updated") or rec.get("created"),
+                        "system_id": rec.get("system_id"), "kind": rec.get("kind") or "f",
+                        "name": ev.get("name") or meta.get("name") or "",
+                        "title": ev.get("title") or meta.get("title") or "",
+                        "notes": meta.get("notes") or ev.get("notes") or "",
+                        "custom": bool(meta) or (rec.get("kind") or "f") == "c",
+                        "shared": bool(rec.get("share")), "manual": bool(meta),
+                        "live": bool(rec.get("live")),
+                        "start": meta.get("start") or ev.get("start"),
+                        "end": meta.get("end") or ev.get("end"),
+                        "kills": max(0, int(ev.get("kills") or 0)),
+                        "pilots": max(0, int(ev.get("pilots") or 0)),
+                        "isk": max(0, int(ev.get("isk") or 0))})
+        if changed:
+            try:
+                _reports_save()
+            except Exception:
+                pass
+    out.sort(key=lambda r: float(r.get("updated") or r.get("created") or 0), reverse=True)
+    return out
+
+
+def set_report_shared(key, shared=True, now=None):
+    now = time.time() if now is None else now
+    if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{6,32}", key):
+        return None
+    with lock:
+        reports = _reports_load()
+        rec = reports.get(key)
+        if not isinstance(rec, dict):
+            for r in reports.values():
+                if isinstance(r, dict) and isinstance(r.get("share"), str) and secrets.compare_digest(r["share"], key):
+                    rec = r
+                    break
+        if not isinstance(rec, dict):
+            return None
+        if now - float(rec.get("created") or 0) > REPORT_TTL:
+            return None
+        if shared:
+            token = rec.get("share")
+            if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{6,32}", token):
+                token = secrets.token_urlsafe(18)
+                rec["share"] = token
+        else:
+            rec.pop("share", None)
+            token = ""
+        _reports_save()
+        return token
 
 
 def meta_payload():
@@ -986,8 +1249,8 @@ def meta_payload():
             "alerts_configured": bool(ALERT_WEBHOOK_URL),
             "alert_systems": sorted(ALERT_SYSTEMS),
             "endpoints": ["/api/fights", "/api/status", "/api/news", "/api/stats", "/api/map",
-                          "/api/doctrines", "/api/trends", "/api/health", "/api/help", "/api/meta",
-                          "/api/reports"]}
+"/api/health", "/api/help", "/api/meta",
+                           "/api/reports"]}
 
 
 def _webhook_send(url, payload):
@@ -1010,11 +1273,11 @@ def alert_new_fights(now=None):
                 continue
             current[sid] = f
         new_ids = [sid for sid in current if sid not in _alert_sent]
-        if not new_ids:
-            return 0
         for sid in list(_alert_sent):
             if sid not in active:
                 _alert_sent.pop(sid, None)
+        if not new_ids:
+            return 0
         events = []
         for sid in sorted(new_ids, key=lambda s: -len((current[s].get("kills") or {}))):
             f = current[sid]
@@ -1026,15 +1289,16 @@ def alert_new_fights(now=None):
             events.append({"system_id": sid, "system": name,
                            "region": s.get("region", ""), "kills": len(kills),
                            "pilots": len(pilots), "isk": isk})
-        for ev in events[:5]:
-            text = (f"Новый бой: {ev['system']} ({ev['region'] or '—'}) · "
-                    f"{ev['kills']} потерь · {ev['pilots']} пилотов · {int(ev['isk'])} ISK")
-            try:
-                _webhook_send(ALERT_WEBHOOK_URL, {"content": text, "text": text, "event": ev})
+    for ev in events[:5]:
+        text = (f"Новый бой: {ev['system']} ({ev['region'] or '—'}) · "
+                f"{ev['kills']} потерь · {ev['pilots']} пилотов · {int(ev['isk'])} ISK")
+        try:
+            _webhook_send(ALERT_WEBHOOK_URL, {"content": text, "text": text, "event": ev})
+            with lock:
                 _alert_sent[ev["system_id"]] = now
-            except Exception as e:
-                log_json("warn", "alerts.webhook_failed", error=type(e).__name__)
-                break
+        except Exception as e:
+            log_json("warn", "alerts.webhook_failed", error=type(e).__name__)
+            break
     return len(events)
 
 
@@ -1598,9 +1862,7 @@ def parse(msg, now=None):
              "aships": dict(aships),
              "att_allyships": {a: dict(c) for a, c in att_ships.items()},
              "att_pilots": att_pilots,
-             "att_damage": {a: {str(p.get("character_id")): p.get("damage_done") for p in attackers if p.get("alliance_id") == a and valid_id(p.get("character_id")) and isinstance(p.get("damage_done"), (int, float))} for a in att_alliances},
-             "att_weapons": {a: {str(p.get("character_id")): p.get("weapon_type_id") for p in attackers if p.get("alliance_id") == a and valid_id(p.get("character_id")) and valid_id(p.get("weapon_type_id"))} for a in att_alliances},
-             "att_allycorps": att_corps,
+"att_allycorps": att_corps,
              "victim_damage_taken": v_damage,
              "victim_items": v_items,
              "attacker_alliances": att_alliances,
@@ -2027,10 +2289,18 @@ def ships(kills):
             "loss_sides": loss_sides, "battle_sides": battle_sides(kills)}
 
 
+def _id_key(x):
+    return (0, x) if isinstance(x, int) else (1, str(x))
+
+
+def _pair_key(a, b):
+    return (a, b) if _id_key(a) <= _id_key(b) else (b, a)
+
+
 def _affinity(a, b, stable=False):
     if not a or not b or a == b:
         return False
-    key = (a, b) if a < b else (b, a)
+    key = _pair_key(a, b)
     co, hos = co_attack.get(key, 0), hostility.get(key, 0)
     return co >= (3 if stable else 1) and co > hos
 
@@ -2038,17 +2308,22 @@ def _affinity(a, b, stable=False):
 def battle_sides(kills):
     ids = set()
     for k in kills:
-        ids.add(k.get("v_ally") or 0)
+        v = k.get("v_ally") or 0
+        if v == 0 and k.get("v_corp"):
+            ids.add(("corp", k["v_corp"]))
+        else:
+            ids.add(v)
         ids.update((k.get("att_allyships") or {}).keys())
-    missing = {k.get("victim") for k in kills if k.get("victim") and k.get("victim") not in pilot_names}
-    for k in kills:
-        fb = k.get("final_blow")
-        if fb and fb not in pilot_names:
-            missing.add(fb)
-        for p in (k.get("att_pilots") or {}).values():
-            for x in p or []:
-                if x.get("id") and x["id"] not in pilot_names:
-                    missing.add(x["id"])
+    with lock:
+        missing = {k.get("victim") for k in kills if k.get("victim") and k.get("victim") not in pilot_names}
+        for k in kills:
+            fb = k.get("final_blow")
+            if fb and fb not in pilot_names:
+                missing.add(fb)
+            for p in (k.get("att_pilots") or {}).values():
+                for x in p or []:
+                    if x.get("id") and x["id"] not in pilot_names:
+                        missing.add(x["id"])
     if missing:
         try:
             got = esi_names(missing)
@@ -2074,15 +2349,18 @@ def battle_sides(kills):
     local_co, local_hos = Counter(), Counter()
     attackers_of = {}
     for k in kills:
-        als = sorted({a for a in (k.get("att_allyships") or {}) if a})
+        als = sorted({a for a in (k.get("att_allyships") or {}) if a}, key=_id_key)
         for i, a in enumerate(als):
             for b in als[i + 1:]:
-                local_co[(a, b) if a < b else (b, a)] += 1
+                local_co[_pair_key(a, b)] += 1
         v = k.get("v_ally") or 0
+        if v == 0 and k.get("v_corp"):
+            v = ("corp", k["v_corp"])
         if v:
-            for a in als:
-                if a != v:
-                    local_hos[(a, v) if a < v else (v, a)] += 1
+            if isinstance(v, int):
+                for a in als:
+                    if a != v:
+                        local_hos[_pair_key(a, v)] += 1
             attackers_of.setdefault(v, set()).update(als)
 
     for (a, b), co in local_co.items():
@@ -2093,7 +2371,7 @@ def battle_sides(kills):
         for b in victims[i + 1:]:
             if not (attackers_of[a] & attackers_of[b]):
                 continue
-            key = (a, b) if a < b else (b, a)
+            key = _pair_key(a, b)
             if local_hos.get(key, 0) == 0:
                 union(a, b)
 
@@ -2101,13 +2379,15 @@ def battle_sides(kills):
 
     def group(root):
         return groups.setdefault(root, {"ids": set(), "corps": set(), "corp_counts": Counter(), "kills": 0, "isk": 0, "isk_destroyed": 0,
-                                        "lost": Counter(), "used": Counter(), "used_keys": set(),
+                                        "isk_kills": set(), "lost": Counter(), "used": Counter(), "used_keys": set(),
                                         "pilots_lost": [], "pilots_attacked": []})
 
     for k in kills:
         v = k.get("v_ally") or 0
+        if v == 0 and k.get("v_corp"):
+            v = ("corp", k["v_corp"])
         g = group(find(v))
-        if v:
+        if isinstance(v, int) and v:
             g["ids"].add(v)
         if k.get("v_corp"):
             g["corps"].add(k["v_corp"])
@@ -2143,8 +2423,11 @@ def battle_sides(kills):
             for p in (k.get("att_pilots") or {}).get(aid, []):
                 h["pilots_attacked"].append({"id": p["id"], "corp": p.get("corp"), "ship": p.get("ship"),
                                               "damage": p.get("damage"), "weapon": p.get("weapon")})
-            # attribute destroyed ISK to attacking side
-            h["isk_destroyed"] += k.get("isk", 0)
+            # attribute destroyed ISK to the side once per kill, even when several
+            # alliances of the same side appear in att_allyships
+            if k["id"] not in h["isk_kills"]:
+                h["isk_kills"].add(k["id"])
+                h["isk_destroyed"] += k.get("isk", 0)
 
     pack = lambda c: [{"id": t, "name": names.get(t, str(t)), "n": n, "role": ship_role(t)}
                       for t, n in c.most_common()]
@@ -2168,16 +2451,22 @@ def battle_sides(kills):
                         "role": ship_role(p["ship"]), "lost": True}
                        for p in g["pilots_lost"]]
         attacked_seen = {}
+        attacked_ships = {}
         for p in g["pilots_attacked"]:
-            row = {"id": p["id"], "name": pilot_names.get(p["id"], str(p["id"])),
+            pid = p.get("id")
+            if p.get("ship"):
+                ship_list = attacked_ships.setdefault(pid, [])
+                if p["ship"] not in ship_list:
+                    ship_list.append(p["ship"])
+            row = {"id": pid, "name": pilot_names.get(pid, str(pid)),
                    "corp_id": p["corp"], "corp_name": names.get(p["corp"], str(p["corp"])) if p["corp"] else None,
                    "ship_id": p["ship"], "ship_name": names.get(p["ship"], str(p["ship"])) if p["ship"] else None,
                    "damage": p.get("damage"), "weapon": p.get("weapon"),
                    "weapon_name": type_names.get(p.get("weapon")) if p.get("weapon") else None,
                    "role": ship_role(p["ship"]), "lost": False}
-            cur = attacked_seen.get(row["id"])
+            cur = attacked_seen.get(pid)
             if cur is None:
-                attacked_seen[row["id"]] = row
+                attacked_seen[pid] = row
                 continue
             if row["damage"] is not None:
                 cur["damage"] = (cur["damage"] or 0) + row["damage"]
@@ -2199,6 +2488,31 @@ def battle_sides(kills):
                 if not cur.get("weapon") and p.get("weapon"):
                     cur["weapon"] = p.get("weapon")
                     cur["weapon_name"] = p.get("weapon_name")
+        ships_by_id = {}
+
+        def add_pilot_ship(pid, ship_id, lost=False, isk=0, kill_id=None):
+            if not pid or not ship_id:
+                return
+            lst = ships_by_id.setdefault(pid, [])
+            for sh in lst:
+                if sh["id"] == ship_id:
+                    if lost:
+                        sh["lost"] = True
+                        if isk:
+                            sh["isk"] = isk
+                        if kill_id:
+                            sh["kill_id"] = kill_id
+                    return
+            lst.append({"id": ship_id, "name": names.get(ship_id, str(ship_id)),
+                        "lost": bool(lost), "isk": isk or 0, "kill_id": kill_id})
+
+        for p in pilots_lost:
+            add_pilot_ship(p["id"], p.get("ship_id"), True, p.get("isk"), p.get("kill_id"))
+        for p in pilots_attacked:
+            for ship_id in attacked_ships.get(p["id"], ()):
+                add_pilot_ship(p["id"], ship_id)
+        for p in by_id.values():
+            p["ships"] = ships_by_id.get(p["id"], [])
         pilots = list(by_id.values())
         out.append({"key": root, "name": name,
                     "alliances": [{"id": a, "name": names.get(a, str(a))} for a in member_ids],
@@ -2211,7 +2525,7 @@ def battle_sides(kills):
                     "lost_total": sum(g["lost"].values()), "used_total": sum(g["used"].values()),
                     "ships_in_battle": sum(g["lost"].values()) + sum(g["used"].values()),
                     "ships_lost": pack(g["lost"]), "ships_used": pack(g["used"])})
-    return sorted(out, key=lambda x: (-x["isk_lost"], -x["kills_lost"], x["key"] or 0))
+    return sorted(out, key=lambda x: (-x["isk_lost"], -x["kills_lost"], _id_key(x["key"] or 0)))
 
 
 def kill_series(kills, now, buckets=24):
@@ -2225,6 +2539,94 @@ def kill_series(kills, now, buckets=24):
     for t in ts:
         counts[min(buckets - 1, int((t - start) / bucket))] += 1
     return {"start": start, "end": end, "bucket": bucket, "counts": counts}
+
+
+def _parse_report_time(value):
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if text.endswith("Z") or text.endswith("z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).timestamp()
+
+
+def _report_iso(ts):
+    return datetime.fromtimestamp(float(ts), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def collect_report_kills(sid, start_ts, end_ts):
+    with lock:
+        candidates = []
+        bucket = recent.get(sid)
+        if isinstance(bucket, dict):
+            candidates.extend(v for v in bucket.values() if isinstance(v, dict))
+        fight = active.get(sid)
+        if isinstance(fight, dict) and isinstance(fight.get("kills"), dict):
+            candidates.extend(v for v in fight["kills"].values() if isinstance(v, dict))
+        for f in ended:
+            if not isinstance(f, dict) or f.get("system") != sid:
+                continue
+            if isinstance(f.get("kills"), dict):
+                candidates.extend(v for v in f["kills"].values() if isinstance(v, dict))
+    seen = set()
+    out = []
+    for k in candidates:
+        if not isinstance(k, dict):
+            continue
+        try:
+            ts = float(k.get("ts") or 0)
+        except (TypeError, ValueError):
+            continue
+        if ts < start_ts or ts > end_ts:
+            continue
+        kid = k.get("id")
+        if kid in seen:
+            continue
+        seen.add(kid)
+        out.append(k)
+    return out
+
+
+def build_manual_report(event, allow_empty=False, now=None):
+    """Собирает киллы системы за интервал и возвращает обычный отчёт."""
+    if not isinstance(event, dict):
+        return None, "Неверные данные отчёта"
+    try:
+        sid = int(event.get("system_id") or 0)
+    except (TypeError, ValueError):
+        sid = 0
+    if not valid_id(sid):
+        return None, "Система не найдена"
+    start_ts = _parse_report_time(event.get("start"))
+    end_ts = _parse_report_time(event.get("end"))
+    if start_ts is None or end_ts is None:
+        return None, "Неверный формат времени"
+    if end_ts <= start_ts:
+        return None, "Конец должен быть позже начала"
+    now = time.time() if now is None else now
+    if start_ts < now - KEEP:
+        return None, ("Интервал старше доступного диапазона "
+                      f"({KEEP // 3600} ч). Доступно с {_report_iso(now - KEEP)} "
+                      f"по {_report_iso(now)}")
+    kills = collect_report_kills(sid, start_ts, end_ts)
+    if not kills and not (allow_empty and end_ts > now):
+        return None, "За этот интервал киллов нет"
+    fight = {"system": sid, "kills": {k.get("id"): k for k in kills}, "ended": min(end_ts, now)}
+    try:
+        report = view(fight)
+    except Exception:
+        return None, "Не удалось собрать отчёт"
+    report["title"] = str(event.get("title") or "Battle report").strip() or "Battle report"
+    report["start"] = _report_iso(start_ts)
+    report["end"] = _report_iso(end_ts)
+    report["notes"] = str(event.get("notes") or "")
+    return report, None
 
 
 def view(f):
@@ -2745,37 +3147,92 @@ def session_user(sess):
             "ship": sess.get("ship"), "updated_at": sess.get("loc_ts")}
 
 
+def _feed_checkpoint_path():
+    p = os.getenv("ZAMES_FEED_CHECKPOINT", "").strip()
+    if p:
+        return p
+    d = os.path.dirname(STATE_FILE) or "."
+    return os.path.join(d, "feed_seq")
+
+
+def load_feed_checkpoint():
+    try:
+        with open(_feed_checkpoint_path()) as f:
+            v = f.read().strip()
+        if v.isdigit():
+            return int(v)
+    except FileNotFoundError:
+        pass
+    except Exception:
+        pass
+    return None
+
+
+def save_feed_checkpoint(seq):
+    path = _feed_checkpoint_path()
+    try:
+        d = os.path.dirname(path) or "."
+        os.makedirs(d, exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            f.write(str(int(seq)))
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+        os.replace(tmp, path)
+    except Exception:
+        pass
+
+
 def follow():
-    seq, idle = None, time.time()
+    cp = load_feed_checkpoint()
+    if cp is not None:
+        seq = cp + 1
+        log_json("info", "feed.checkpoint", seq=seq)
+    else:
+        seq = http(f"{FEED}/sequence.json", timeout=30)["sequence"] - (0 if status["seq"] else BACKFILL)
+    backoff = 6
     while True:
+        url = None
         try:
-            if seq is None:
-                seq = http(f"{FEED}/sequence.json")["sequence"] - (0 if status["seq"] else BACKFILL)
-            msg = http(f"{FEED}/{seq}.json")
+            url = f"{FEED}/{seq}.json"
+            msg = http(url, timeout=30)
             status.update(last_ok=time.time(), seq=seq)
-            seq, idle = seq + 1, time.time()
             k = parse(msg)
             if k:
                 add(k)
-            time.sleep(0.15)
+            msg = None
+            save_feed_checkpoint(seq)
+            seq = seq + 1
+            backoff = 6
+            time.sleep(0.2)
         except urllib.error.HTTPError as e:
             metrics_counts["feed_errors"] += 1
             if e.code == 404:
-                status["last_ok"] = time.time()
-                if time.time() - idle > 900:
-                    seq, idle = None, time.time()
-                time.sleep(6)
+                log_json("warn", "feed.http_404", url=url, seq=seq, backoff=backoff)
+                time.sleep(backoff)
+                backoff = min(backoff * 2, 60)
+                if backoff < 6:
+                    backoff = 6
             else:
-                log_json("warn", "feed.http_error", code=e.code)
-                wait = 600 if e.code in (403, 429) else 30
                 ra = e.headers.get("Retry-After") if e.headers else None
-                if e.code in (403, 429) and ra and ra.isdigit():
-                    wait = max(wait, int(ra))
+                if e.code == 403:
+                    wait = 600
+                elif e.code == 429:
+                    wait = max(10, min(3600, int(ra))) if ra and ra.isdigit() else 60
+                else:
+                    wait = 30
+                log_json("warn", "feed.http_error", url=url, code=e.code, retry_after=wait)
                 time.sleep(wait)
         except Exception as e:
             metrics_counts["feed_errors"] += 1
-            log_json("warn", "feed.failed", error=type(e).__name__)
-            time.sleep(30)
+            log_json("warn", "feed.failed", url=url, error=type(e).__name__)
+            if isinstance(e, (TimeoutError, socket.timeout)):
+                time.sleep(5)
+            else:
+                time.sleep(30)
 
 
 def analyze():
@@ -2990,6 +3447,12 @@ class Web(BaseHTTPRequestHandler):
         peer = self.client_address[0] if self.client_address else ""
         return peer in ("127.0.0.1", "::1")
 
+    def _direct_local(self):
+        if not self._from_proxy():
+            return False
+        headers = {k.lower() for k in self.headers.keys()}
+        return not (headers & {"x-real-ip", "x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "forwarded"})
+
     def secure_cookie(self):
         if PUBLIC_URL.startswith("https://"):
             return True
@@ -3165,29 +3628,10 @@ class Web(BaseHTTPRequestHandler):
             self.send(body, "application/json", 200, headers)
             return
         if path == "/healthz":
-            payload = {**status, "feed_ok": ok, "sso": SSO_ENABLED,
-                       "systems": len(systems) if status["map"] else 0}
-            self.send(json.dumps(payload).encode(), "application/json", 200 if ok else 503, {"Cache-Control": "no-store"})
-            return
-        if path == "/api/doctrines":
-            ships = {}
-            for f in list(active.values()) + list(ended):
-                for aid, sh in (f.get("att_allyships") or {}).items():
-                    for sid, n in (sh or {}).items():
-                        ships.setdefault(aid, {}).setdefault(sid, 0)
-                        ships[aid][sid] += n
-            out = [{"alliance": aid, "ships": [{"id": sid, "n": n} for sid, n in sorted(v.items(), key=lambda x: -x[1])[:8]]} for aid, v in ships.items()]
-            self.send(json.dumps(out, ensure_ascii=False).encode(), "application/json", 200, {"Cache-Control": "public, max-age=30"})
-            return
-        if path == "/api/trends":
-            agg = {}
-            for f in ended:
-                for aid in (f.get("attacker_alliances") or set()):
-                    agg.setdefault(aid, {"kills": 0, "isk": 0})
-                    agg[aid]["kills"] += 1
-                    agg[aid]["isk"] += f.get("isk", 0)
-            out = [{"alliance": aid, **v} for aid, v in sorted(agg.items(), key=lambda x: -x[1]["kills"])[:20]]
-            self.send(json.dumps(out, ensure_ascii=False).encode(), "application/json", 200, {"Cache-Control": "public, max-age=60"})
+            ready = bool(status.get("map"))
+            payload = {**status, "ok": ready, "feed_ok": ok, "sso": SSO_ENABLED,
+                       "systems": len(systems) if ready else 0}
+            self.send(json.dumps(payload).encode(), "application/json", 200 if ready else 503, {"Cache-Control": "no-store"})
             return
         if path == "/api/meta":
             raw = json.dumps(meta_payload(), ensure_ascii=False).encode()
@@ -3205,7 +3649,7 @@ class Web(BaseHTTPRequestHandler):
         if path == "/api/help":
             self.send(json.dumps({"version": APP_VERSION, "endpoints": meta_payload()["endpoints"]}).encode(), "application/json", 200)
             return
-        if re.fullmatch(r"/api/reports/[A-Za-z0-9_-]{6,32}", path):
+        if path == "/api/reports":
             sess = self.current_session() or {}
             if not sess:
                 self.send(b'{"error":"login required"}', "application/json", 401, {"Cache-Control": "no-store"})
@@ -3213,12 +3657,34 @@ class Web(BaseHTTPRequestHandler):
             if not sess.get("full"):
                 self.send(b'{"error":"full access required"}', "application/json", 403, {"Cache-Control": "no-store"})
                 return
-            rec = get_report(path.rsplit("/", 1)[-1])
+            payload = {"reports": list_reports(), "max": REPORT_MAX, "ttl_days": REPORT_TTL // 86400}
+            self.send(json.dumps(payload, ensure_ascii=False).encode(), "application/json", 200,
+                      {"Cache-Control": "no-store"})
+            return
+        if re.fullmatch(r"/api/reports/[A-Za-z0-9_-]{6,32}", path):
+            key = path.rsplit("/", 1)[-1]
+            shared = get_shared_report(key)
+            if shared is not None:
+                pub = {"created": shared.get("created"), "system_id": shared.get("system_id"),
+                       "kind": shared.get("kind"), "event": shared.get("event"), "shared": True,
+                       "updated": shared.get("updated"), "live": bool(shared.get("live")),
+                       "manual": shared.get("manual")}
+                self.send(json.dumps({"report": pub}, ensure_ascii=False).encode(), "application/json", 200,
+                          {"Cache-Control": "no-store"})
+                return
+            sess = self.current_session() or {}
+            if not sess:
+                self.send(b'{"error":"login required"}', "application/json", 401, {"Cache-Control": "no-store"})
+                return
+            if not sess.get("full"):
+                self.send(b'{"error":"full access required"}', "application/json", 403, {"Cache-Control": "no-store"})
+                return
+            rec = get_report(key)
             if not rec:
                 self.send(b'{"error":"report not found"}', "application/json", 404, {"Cache-Control": "no-store"})
                 return
-            self.send(json.dumps({"report": rec}, ensure_ascii=False).encode(), "application/json", 200,
-                      {"Cache-Control": "no-store"})
+            self.send(json.dumps({"report": rec, "shared": bool(rec.get("share"))}, ensure_ascii=False).encode(),
+                      "application/json", 200, {"Cache-Control": "no-store"})
             return
         if path == "/api/health":
             payload = health_detail()
@@ -3227,7 +3693,7 @@ class Web(BaseHTTPRequestHandler):
             return
         if path == "/metrics":
             sess = self.current_session() or {}
-            if not (self._from_proxy() or sess.get("full")):
+            if not (self._direct_local() or sess.get("full")):
                 self.send(b"forbidden", "text/plain", 403, {"Cache-Control": "no-store"})
                 return
             self.send(prometheus_metrics().encode(), "text/plain; version=0.0.4", 200, {"Cache-Control": "no-store"})
@@ -3363,13 +3829,88 @@ class Web(BaseHTTPRequestHandler):
                 return
             event = data.get("event") if isinstance(data.get("event"), dict) else data
             kind = str(data.get("kind") or "f")[:1]
-            rid = save_report(event, kind)
+            manual = None
+            if isinstance(event, dict) and isinstance(event.get("start"), str) and isinstance(event.get("end"), str):
+                query = dict(event)
+                event, err = build_manual_report(query, allow_empty=True)
+                if err:
+                    self.send(json.dumps({"error": err}, ensure_ascii=False).encode(), "application/json", 400,
+                              {"Cache-Control": "no-store"})
+                    return
+                kind = "f"
+                manual = {"system_id": event["system_id"], "start": event["start"], "end": event["end"],
+                          "title": event.get("title") or "Battle report", "notes": event.get("notes") or ""}
+            rid = save_report(event, kind, manual=manual)
             if not rid:
                 self.send(b'{"error":"invalid report"}', "application/json", 400, {"Cache-Control": "no-store"})
                 return
             base = PUBLIC_URL or ""
             self.send(json.dumps({"id": rid, "url": f"{base}/r/{rid}", "expires_in": REPORT_TTL}).encode(),
                       "application/json", 201, {"Cache-Control": "no-store"})
+            return
+        share_match = re.fullmatch(r"/api/reports/([A-Za-z0-9_-]{6,32})/share", path)
+        if share_match:
+            tok = self.cookie_token()
+            with lock:
+                sess = sessions.get(tok) if tok else None
+            if not sess:
+                self.send(b'{"error":"login required"}', "application/json", 401, {"Cache-Control": "no-store"})
+                return
+            if not sess.get("full"):
+                self.send(b'{"error":"full access required"}', "application/json", 403, {"Cache-Control": "no-store"})
+                return
+            supplied = self.headers.get("X-CSRF-Token") or ""
+            expected = sess.get("csrf", "")
+            if not supplied or not expected or not secrets.compare_digest(supplied, expected):
+                audit("reports.csrf_failed", ip=ip)
+                self.send(b'{"error":"csrf token mismatch"}', "application/json", 403, {"Cache-Control": "no-store"})
+                return
+            raw = self.rfile.read(body_len) if body_len > 0 else b""
+            try:
+                data = json.loads(raw.decode("utf-8") or "{}")
+            except Exception:
+                data = {}
+            shared = bool(data.get("shared", True)) if isinstance(data, dict) else True
+            token = set_report_shared(share_match.group(1), shared)
+            if token is None:
+                self.send(b'{"error":"report not found"}', "application/json", 404, {"Cache-Control": "no-store"})
+                return
+            base = PUBLIC_URL or ""
+            url = f"{base}/r/{token}" if token else ""
+            self.send(json.dumps({"shared": bool(token), "url": url}).encode(), "application/json", 200,
+                      {"Cache-Control": "no-store"})
+            return
+        update_match = re.fullmatch(r"/api/reports/([A-Za-z0-9_-]{6,32})/update", path)
+        if update_match:
+            tok = self.cookie_token()
+            with lock:
+                sess = sessions.get(tok) if tok else None
+            if not sess:
+                self.send(b'{"error":"login required"}', "application/json", 401, {"Cache-Control": "no-store"})
+                return
+            if not sess.get("full"):
+                self.send(b'{"error":"full access required"}', "application/json", 403, {"Cache-Control": "no-store"})
+                return
+            supplied = self.headers.get("X-CSRF-Token") or ""
+            expected = sess.get("csrf", "")
+            if not supplied or not expected or not secrets.compare_digest(supplied, expected):
+                audit("reports.csrf_failed", ip=ip)
+                self.send(b'{"error":"csrf token mismatch"}', "application/json", 403, {"Cache-Control": "no-store"})
+                return
+            raw = self.rfile.read(body_len) if body_len > 0 else b""
+            try:
+                data = json.loads(raw.decode("utf-8") or "{}")
+            except Exception:
+                self.send(b'{"error":"invalid json"}', "application/json", 400, {"Cache-Control": "no-store"})
+                return
+            rec, err = update_report(update_match.group(1), data)
+            if err:
+                self.send(json.dumps({"error": err}, ensure_ascii=False).encode(), "application/json",
+                          400 if err not in ("Отчёт не найден",) else 404, {"Cache-Control": "no-store"})
+                return
+            self.send(json.dumps({"ok": True, "report": rec, "shared": bool(rec.get("share"))},
+                                 ensure_ascii=False).encode(), "application/json", 200,
+                      {"Cache-Control": "no-store"})
             return
         if path == "/auth/darksides":
             tok = self.cookie_token()
@@ -3379,7 +3920,7 @@ class Web(BaseHTTPRequestHandler):
                 self.send(b'{"error":"login required"}', "application/json", 401,
                           {"Cache-Control": "no-store"})
                 return
-            dkey = tok or ip
+            dkey = f"{sess.get('character_id')}:{ip}"
             wait = darkside_retry_after(dkey, now)
             if wait:
                 audit("auth.darksides_locked", character_id=sess.get("character_id"), ip=ip)
@@ -3416,7 +3957,7 @@ class Web(BaseHTTPRequestHandler):
                     self.send(b'{"error":"darkside password not configured"}', "application/json", 503,
                               {"Cache-Control": "no-store"})
                     return
-                if not secrets.compare_digest(password, DARKSIDE_PASSWORD):
+                if not secrets.compare_digest(password.encode("utf-8"), DARKSIDE_PASSWORD.encode("utf-8")):
                     darkside_fail(dkey, now)
                     audit("auth.darksides_failed", character_id=sess.get("character_id"), ip=ip)
                     self.send(b'{"error":"invalid password"}', "application/json", 401,
@@ -3480,7 +4021,11 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, shutdown_handler)
     signal.signal(signal.SIGINT, shutdown_handler)
     log_json("info", "server.start", host=HOST, port=PORT, sso=SSO_ENABLED,
-             dotlan=DOTLAN_ENABLED, state_file=STATE_FILE)
+             dotlan=DOTLAN_ENABLED, state_file=STATE_FILE,
+             contact="set" if CONTACT != "no-contact" else "MISSING")
+    if CONTACT == "no-contact":
+        log_json("warn", "feed.contact_missing",
+                 detail="CONTACT is not set; zKillboard R2Z2 may rate-limit or block this instance")
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         while not stop.wait(1):

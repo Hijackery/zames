@@ -64,13 +64,18 @@ class BlockTests(unittest.TestCase):
     def test_render_contains_proxy_and_tls(self):
         caddy = webguard.render_caddy("zames.example.com", 18080)
         self.assertIn("reverse_proxy 127.0.0.1:18080", caddy)
-        self.assertIn("Strict-Transport-Security", caddy)
+        self.assertIn("header_up X-Real-IP {remote_host}", caddy)
+        self.assertIn("@zames_metrics path /metrics", caddy)
+        self.assertIn("respond @zames_metrics 403", caddy)
+        self.assertNotIn("unsafe-inline", caddy)
         nginx = webguard.render_nginx("zames.example.com", 18080,
                                       "/etc/letsencrypt/live/zames/fullchain.pem",
                                       "/etc/letsencrypt/live/zames/privkey.pem")
         self.assertIn("proxy_pass http://127.0.0.1:18080;", nginx)
         self.assertIn('ssl_certificate "/etc/letsencrypt/live/zames/fullchain.pem";', nginx)
         self.assertIn("X-Forwarded-Proto https", nginx)
+        self.assertIn("location = /metrics", nginx)
+        self.assertNotIn("unsafe-inline", nginx)
         self.assertIn(webguard.BEGIN_LINE, nginx)
 
 

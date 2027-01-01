@@ -257,7 +257,16 @@ def main():
             assert page.locator("#list .card").count() == 3, page.locator("#list .card").count()
             assert page.locator("#list .card.camp").count() == 1
             assert page.locator("#statCamps").text_content() == "1"
-            assert "src=\"app.js\"" in page.content() and "href=\"app.css\"" in page.content()
+            assert "src=\"/app.js\"" in page.content() and "href=\"/app.css\"" in page.content()
+            assert page.evaluate("document.documentElement.lang") == "ru"
+            assert page.locator("#langToggle").inner_text() == "EN"
+            page.locator("#langToggle").click()
+            assert page.evaluate("document.documentElement.lang") == "en"
+            assert page.locator("#langToggle").inner_text() == "RU"
+            assert page.locator(".skip-link").inner_text() == "To battle feed"
+            page.locator("#langToggle").click()
+            assert page.evaluate("document.documentElement.lang") == "ru"
+            assert page.locator("#langToggle").inner_text() == "EN"
             assert page.locator("#mapTableWrap table").count() == 1
             assert page.locator("#mapTableWrap tbody tr").count() >= 3
             assert "Кемп" in page.locator("#mapTableWrap").text_content()
@@ -343,6 +352,7 @@ def main():
             assert "общий ущерб" in card.inner_text().lower()
             assert card.locator(".br-ana-row").count() == 3
 
+            url_before_filters = page.url
             page.locator("#filterToggle").click()
             assert page.locator("#filterPanel").is_visible()
             assert page.locator("#filterPanel").get_attribute("aria-modal") == "false"
@@ -351,15 +361,18 @@ def main():
             page.wait_for_timeout(200)
             assert page.locator("#list .card").count() == 4
             assert "Perimeter" in page.locator("#list").inner_text()
+            assert page.url == url_before_filters
             page.locator("#fDark").check()
             page.locator("#fCamps").uncheck()
             page.wait_for_timeout(200)
             assert page.locator("#list .card.camp").count() == 0
             assert page.locator("#statCamps").text_content() == "0"
+            assert page.url == url_before_filters
             page.locator("#fCamps").check()
             page.wait_for_timeout(200)
             assert page.locator("#list .card.camp").count() == 1
             assert page.locator("#list").inner_text().find("J100001") < 0
+            assert page.url == url_before_filters
             page.locator("#fShip").select_option("Muninn")
             page.wait_for_timeout(200)
             assert page.locator("#mapTableWrap tbody tr").count() == 1
@@ -367,20 +380,24 @@ def main():
             ticker_filtered = page.locator("#ticker").inner_text()
             assert "корабль «Muninn»" in ticker_filtered
             assert "Iidoken" not in ticker_filtered
+            assert page.url == url_before_filters
             page.locator("#presetName").fill("Тяжёлые")
             page.locator("#presetSave").click()
             assert page.locator("#presetList .preset-apply").count() == 1
             page.locator("#clearFilter").click()
             page.wait_for_timeout(100)
             assert "Фильтр" not in page.locator("#ticker").inner_text()
+            assert page.url == url_before_filters
             page.locator("#presetList .preset-apply").first.click()
             page.wait_for_timeout(200)
             assert page.locator("#fShip").input_value() == "Muninn"
+            assert page.url == url_before_filters
             page.locator("#presetList .preset-del").first.click()
             assert page.locator("#presetList .preset-apply").count() == 0
             page.locator("#clearFilter").click()
             page.wait_for_timeout(250)
             assert "Test EVE News" in page.locator("#ticker").inner_text()
+            assert page.url == url_before_filters
             page.locator("#filterDone").click()
             page.locator('[data-feed-mode="history"]').click()
             page.wait_for_timeout(200)

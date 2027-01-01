@@ -43,10 +43,1118 @@ function sortFeedList(list,timeKey){
   return arr;
 }
 let view={k:1,x:0,y:0},anim=null,raf=0;
-const I18N={ru:{lang:'EN',search:'Поиск системы',hotspots:'Горячие точки',history:'История',summary:'Сводка',timeline:'Таймлайн',damage:'Урон',composition:'Состав',watch:'Следить',unwatch:'Не следить',print:'Печать',copyLink:'Копировать ссылку',toMap:'К карте'},en:{lang:'RU',search:'Search system',hotspots:'Hotspots',history:'History',summary:'Summary',timeline:'Timeline',damage:'Damage',composition:'Composition',watch:'Watch',unwatch:'Unwatch',print:'Print',copyLink:'Copy link',toMap:'To map'}};
+const I18N={ru:{lang:'EN',search:'Поиск системы',hotspots:'Горячие точки',history:'История',summary:'Сводка',timeline:'Таймлайн',damage:'Урон',composition:'Состав',watch:'Следить',unwatch:'Не следить',print:'Печать',copyLink:'Копировать ссылку',toMap:'К карте',title:'Где сейчас замес?',brandSub:'Мониторинг боёв New Eden · by DarkSide',skipToFeed:'К ленте боёв',connecting:'Подключение',addReport:'+ Отчёт',feed:'Лента боёв',filters:'Фильтры',legend:'Легенда',settings:'Настройки',help:'Справка',report:'Отчёт',close:'Закрыть',map:'Карта',minimap:'Миникарта',zoomIn:'Приблизить',zoomOut:'Отдалить',mapFull:'Карта на весь экран',saveView:'Сохранить вид карты',restoreView:'Восстановить вид карты',saveViewShort:'С',restoreViewShort:'В',heatToggle:'Тепловая карта потерь',labelsToggle:'Подписи систем',minimapToggle:'Миникарта',theme:'Сменить тему',settingsOpen:'Настройки',mapLoading:'Загрузка карты…',hide:'Скрыть',sortFeed:'Сортировка ленты',fullAccess:'Полный доступ',passwordPrompt:'Для доступа к данным введите пароль DarkSide.',loginEve:'Войти через EVE',noSso:'SSO не настроен на сервере.',mapWormholes:'Карта червоточин',mainMap:'Основная карта',logout:'Выйти',loginTitle:'Вход через EVE',eveCharacterNeeded:'Для доступа к ресурсу нужен персонаж EVE Online.',mapFilters:'Фильтры карты',openFilters:'Открыть фильтры',helpTitle:'Справка по карте и ленте',settingsTitle:'Настройки',createReport:'Создать battle report'},en:{lang:'RU',search:'Search system',hotspots:'Hotspots',history:'History',summary:'Summary',timeline:'Timeline',damage:'Damage',composition:'Composition',watch:'Watch',unwatch:'Unwatch',print:'Print',copyLink:'Copy link',toMap:'To map',title:'Where is the fight?',brandSub:'New Eden battle monitor · by DarkSide',skipToFeed:'To battle feed',connecting:'Connecting',addReport:'+ Report',feed:'Battle feed',filters:'Filters',legend:'Legend',settings:'Settings',help:'Help',report:'Report',close:'Close',map:'Map',minimap:'Minimap',zoomIn:'Zoom in',zoomOut:'Zoom out',mapFull:'Fullscreen map',saveView:'Save map view',restoreView:'Restore map view',saveViewShort:'S',restoreViewShort:'R',heatToggle:'Loss heatmap',labelsToggle:'System labels',minimapToggle:'Minimap',theme:'Change theme',settingsOpen:'Settings',mapLoading:'Loading map…',hide:'Hide',sortFeed:'Feed sort',fullAccess:'Full access',passwordPrompt:'Enter the DarkSide password to access data.',loginEve:'Sign in with EVE',noSso:'SSO is not configured on the server.',mapWormholes:'Wormhole map',mainMap:'Main map',logout:'Sign out',loginTitle:'Sign in with EVE',eveCharacterNeeded:'An EVE Online character is required to access this resource.',mapFilters:'Map filters',openFilters:'Open filters',helpTitle:'Map and feed help',settingsTitle:'Settings',createReport:'Create battle report'}};
 let uiLang=localStorage.getItem('zames-lang')||'ru';
 function t(key){return (I18N[uiLang]&&I18N[uiLang][key])||key}
-function applyLang(){document.documentElement.lang=uiLang;const btn=$('langToggle');if(btn) btn.textContent=t('lang');const s=$('whSearch');if(s) s.placeholder=t('search');const hp=$('hotspotPanel');if(hp&&hp.querySelector('b')) hp.querySelector('b').textContent=t('hotspots');localStorage.setItem('zames-lang',uiLang)}
+// Runtime Russian->English dictionary for UI text (EVE names stay as-is).
+var EN_TEXT={
+"где сейчас замес? — карта боёв eve online":"Where is the fight? — EVE Online battle map",
+"где сейчас замес?":"Where is the fight?",
+"мониторинг боёв new eden · by darkside":"New Eden battle monitor · by DarkSide",
+"мониторинг боёв new eden":"New Eden battle monitor",
+"к ленте боёв":"To battle feed",
+"+ отчёт":"+ Report",
+"создать свой battle report":"Create custom battle report",
+"создать battle report":"Create battle report",
+"статус ленты и серверов eve online":"Feed and EVE Online server status",
+"статус ленты":"Feed status",
+"статус eve online временно недоступен":"EVE Online status is temporarily unavailable",
+"статус eve online ↗":"EVE Online status ↗",
+"статус eve online":"EVE Online status",
+"для доступа к данным введите пароль darkside.":"Enter the DarkSide password to access data.",
+"для доступа к данным введите пароль darkside":"Enter the DarkSide password to access data",
+"для доступа к ресурсу нужен персонаж eve online.":"An EVE Online character is required to access this resource.",
+"для доступа к ресурсу нужен персонаж eve online":"An EVE Online character is required to access this resource",
+"sso не настроен на сервере.":"SSO is not configured on the server.",
+"sso не настроен на сервере":"SSO is not configured on the server",
+"введите пароль darkside для полного доступа":"Enter the DarkSide password for full access",
+"введите пароль darkside, чтобы увидеть ленту боёв":"Enter the DarkSide password to view the battle feed",
+"введите пароль darkside, чтобы увидеть ленту":"Enter the DarkSide password to view the feed",
+"базовый доступ: без статистики и расширенных данных":"Basic access: no stats or extended data",
+"доступ ограничен":"access limited",
+"тема оформления":"Color theme",
+"тёмная":"dark",
+"справка по карте и ленте":"Map and feed help",
+"как считаются события и как читать карточки":"how events are counted and how to read cards",
+"таймлайн":"Timeline",
+"фильтры":"Filters",
+"миникарта: клик перемещает вид":"Minimap: click to move the view",
+"карта на весь экран":"Fullscreen map",
+"карта new eden":"New Eden map",
+"карта червоточин":"Wormhole map",
+"основная карта":"Main map",
+"сохранить вид карты":"Save map view",
+"восстановить вид карты":"Restore map view",
+"вид карты сохранён":"Map view saved",
+"тепловая карта потерь":"Loss heatmap",
+"тепловая карта включена":"Heatmap on",
+"тепловая карта скрыта":"Heatmap hidden",
+"подписи систем включены":"System labels on",
+"подписи систем скрыты":"System labels hidden",
+"подписи систем":"System labels",
+"выйти из полноэкранного режима":"Exit fullscreen",
+"не удалось перейти в полный экран":"Could not enter fullscreen",
+"полный экран недоступен в этом браузере":"Fullscreen is not available in this browser",
+"сортировка ленты":"Feed sorting",
+"карта не загрузилась — повтор через":"Map failed to load — retrying in",
+"нет связи с сервером. повтор через":"No connection to server. Retrying in",
+"сбросить":"Reset",
+"показать легенду":"Show legend",
+"скрыть легенду":"Hide legend",
+"активные события и история":"Active events and history",
+"активные бои, ганги и кемпы на карте":"Active fights, gangs and camps on the map",
+"бои":"Fights",
+"бой":"Fight",
+"ганги":"Gangs",
+"ганг":"Gang",
+"кемпы":"Camps",
+"кемп":"Camp",
+"завершённые бои из кэша сервера":"Finished fights from server cache",
+"крупные бои":"Large fights",
+"крупный бой":"Large fight",
+"крупное":"Large",
+"сейчас":"Now",
+"история":"History",
+"поиск":"Search",
+"горячие точки":"Hotspots",
+"ганги рядом":"Gangs nearby",
+"поиск по системе и история событий":"Search system and event history",
+"название системы или регион":"System or region name",
+"альянс":"Alliance",
+"альянсы":"Alliances",
+"корпорация":"Corporation",
+"корпорации":"Corporations",
+"корабль":"Ship",
+"корабли":"Ships",
+"пилоты ≥":"pilots ≥",
+"потери ≥":"losses ≥",
+"показывать кемпы":"Show camps",
+"скрыть события альянса darkside":"Hide DarkSide alliance events",
+"darkside не скрыт":"DarkSide not hidden",
+"название":"Name",
+"фильтр":"Filter",
+"фильтр по альянсу":"Filter by alliance",
+"фильтр по кораблю":"Filter by ship",
+"фильтр по корпорации":"Filter by corporation",
+"фильтр по альянсу «":"Filter by alliance “",
+"фильтр по кораблю «":"Filter by ship “",
+"фильтр по региону «":"Filter by region “",
+"фильтр по альянсу снят":"Alliance filter cleared",
+"фильтр по кораблю снят":"Ship filter cleared",
+"фильтр: только события с капиталами":"Filter: capital events only",
+"клик по стороне или кораблю включает фильтр":"Click a side or ship to apply the filter",
+"нажмите, чтобы показать только события с капиталами":"click to show only capital events",
+"нажмите, чтобы сменить":"click to change",
+"нажмите, чтобы изменить":"click to edit",
+"показать ещё":"Show more",
+"+ ещё":"+ more",
+"показать события с кораблём":"Show events with this ship",
+"показать систему на карте":"Show system on map",
+"на карте":"On map",
+"открыть":"Open",
+"открыть альянс":"Open alliance",
+"открыть килл на zkillboard":"open killmail on zKillboard",
+"пилот на zkillboard":"Pilot on zKillboard",
+"ещё действия":"More actions",
+"скачать событие в json":"Download event as JSON",
+"скопировать краткий отчёт":"Copy short report",
+"скачать json":"Download JSON",
+"json скачан":"JSON downloaded",
+"не удалось скачать json":"Could not download JSON",
+"не удалось скопировать отчёт":"Could not copy report",
+"ссылка на бой скопирована":"Fight link copied",
+"не удалось скопировать ссылку":"Could not copy link",
+"открыть отчёт по этому бою":"open the report for this fight",
+"последний":"last",
+"аттакаров":"attackers",
+"жертвы":"victims",
+"жертв за час":"victims per hour",
+"флот в киллмейлах":"Fleet in killmails",
+"корпуса не указаны в киллмейлах":"corporations not listed in killmails",
+"корпорации не указаны":"corporations not specified",
+"без альянса":"no alliance",
+"описание":"Description",
+"маршрут":"Route",
+"маршрут до":"Route to",
+"маршрут на карте скрыт":"Route hidden on map",
+"путь":"route",
+"ход":"course",
+"длина пути ганга по вратам":"Gang route length in gates",
+"вы в этой системе":"You are in this system",
+"вы здесь":"You are here",
+"мой маршрут":"My route",
+"фиты потерянных кораблей":"Fits of lost ships",
+"минимальная стоимость":"Minimum value",
+"обозначения на карте":"Map legend",
+"управление картой":"Map controls",
+"режим карты":"Map mode",
+"карточка события на карте":"Event card on the map",
+"интерактивная карта систем и боёв eve online":"Interactive map of EVE Online systems and fights",
+"логотип альянса darkside":"DarkSide alliance logo",
+"darkside — на главную":"DarkSide — home",
+"ваша текущая система по данным esi":"Your current system from ESI",
+"ваша система":"your system",
+"моя система":"My system",
+"не дальше":"Within",
+"не дальше n прыжков от выбранной системы; 0 — вся карта":"Within N jumps of the selected system; 0 — the whole map",
+"от вашей системы":"from your system",
+"от точки отсчёта":"from origin",
+"прыжков":"jumps",
+"прыжка":"jump",
+"прыжок":"jump",
+"кольцо — активный бой. пульсирует, пока бой идёт":"Ring — active fight. Pulses while the fight is ongoing.",
+"кольцо — активный бой":"ring — active fight",
+"квадрат — кемп: пилоты держат систему":"Square — camp: pilots hold the system",
+"квадрат — кемп":"square — camp",
+"линия — маршрут ганга по системам":"Line — gang route across systems",
+"линия — путь ганга":"line — gang route",
+"пятно — потери за выбранный период; чем больше ущерб, тем крупнее и ярче":"Spot — losses for the selected period; the more damage, the bigger and brighter.",
+"пятно — потери за период":"spot — losses for period",
+"размер и яркость зависят от ущерба":"Size and brightness depend on damage",
+"классы: c1–c6, thera, c13, drifter":"Classes: C1–C6, Thera, C13, Drifter",
+"ганги и кемпы не показываются":"Gangs and camps are not shown",
+"классы червоточин c1–c6 и особые":"Wormhole classes C1–C6 and special",
+"кольцо — активный бой, его размер растёт с числом потерь. пятно — потери за период. линия со стрелками — путь ганга по вратам":"Ring — active fight, its size grows with losses. Spot — losses for the period. Arrowed line — gang route through gates.",
+"кольцо — активный бой, линия — путь ганга, квадрат — кемп. пятно — потери за выбранный период":"Ring — active fight, line — gang route, square — camp. Spot — losses for the selected period.",
+"кольцо — активный бой, пятно — потери за период, линия — путь ганга. клик по системе или событию открывает карточку и показывает её в ленте":"Ring — active fight, spot — losses for the period, line — gang route. Click a system or event to open its card and show it in the feed.",
+"системы сгруппированы по классу: c1–c6, thera, c13, drifter hives. ганги и кемпы не показываются.":"Systems are grouped by class: C1–C6, Thera, C13, Drifter hives. Gangs and camps are not shown.",
+"системы сгруппированы по классу: c1–c6, thera, c13, drifter hives. ганги и кемпы не показываются":"Systems are grouped by class: C1–C6, Thera, C13, Drifter hives. Gangs and camps are not shown",
+"режим червоточин: показаны только бои в червоточинах. ганги и кемпы скрыты":"Wormhole mode: only fights in wormholes are shown. Gangs and camps are hidden.",
+"в режиме червоточин ганги и кемпы не отображаются":"gangs and camps are hidden in wormhole mode",
+"только бои в червоточинах, без гангов и кемпов":"Only wormhole fights, no gangs or camps",
+"червоточины":"Wormholes",
+"c1 · спокойный класс":"C1 · calm class",
+"c2 · лёгкий класс":"C2 · easy class",
+"c3 · средний класс":"C3 · medium class",
+"c4 · сложный класс":"C4 · hard class",
+"c5 · опасный класс":"C5 · dangerous class",
+"c6 · смертельный класс":"C6 · deadly class",
+"c13 · разрушенные системы":"C13 · shattered systems",
+"thera · торговый хаб червоточин":"Thera · wormhole trade hub",
+"drifter hives · системы дрифтеров":"Drifter hives · drifter systems",
+"последние киллы системы":"Latest system kills",
+"киллы":"Kills",
+"киллы по минутам":"Kills per minute",
+"лента киллов недоступна":"Kill feed unavailable.",
+"за последние часы киллов нет.":"No kills in recent hours.",
+"загружаю последние киллы…":"Loading latest kills…",
+"ближайшие системы":"Nearby systems",
+"показаны сохранённые данные ленты":"Showing cached feed data",
+"обновляю с сервера":"refreshing from server",
+"данные устарели · обновлено":"data stale · updated",
+"данные устарели":"data stale",
+"лента молчит: нет данных от zkillboard — повторим через 15 с":"Feed is quiet: no data from zKillboard — retrying in 15 s",
+"лента молчит: сервер не отвечает — повторю запрос автоматически":"Feed is quiet: server not responding — will retry automatically",
+"все системы работают":"All systems operational",
+"работает":"Operational",
+"плановые работы":"Scheduled maintenance",
+"запланировано":"Scheduled",
+"обслуживание":"Maintenance",
+"инциденты":"Incidents",
+"расследуется":"Investigating",
+"решено":"Resolved",
+"критический сбой":"Critical incident",
+"крупный сбой":"Major incident",
+"частичные сбои":"Partial incidents",
+"незначительные сбои":"Minor incidents",
+"критическое":"Critical",
+"незначительное":"Minor",
+"новости и патчноуты на eveonline.com":"News and patch notes on eveonline.com",
+"остальные компоненты":"Other components",
+"замедление":"Time dilation",
+"статус":"Status",
+"данные":"Data",
+"бегущая строка":"News ticker",
+"бегущая строка и данные":"Ticker and data",
+"здесь собраны события, цены и новости":"Events, prices and news in one place",
+"сводка по карте и новости eve online":"Map summary and EVE Online news",
+"сводка, события, цены plex и large skill injector из esi, статус tranquility, ущерб за час, топ альянсов, новости eve online и ваша система":"Summary, events, PLEX and Large Skill Injector prices from ESI, Tranquility status, hourly damage, top alliances, EVE Online news and your system.",
+"общий ущерб":"Total damage",
+"накопленные потери isk":"Cumulative ISK losses",
+"самая дорогая потеря часа":"most expensive loss of the hour",
+"больше всех теряют за час":"lose the most in an hour",
+"рекорд":"Record",
+"потери по":"Losses by",
+"battle report недоступен":"battle report unavailable",
+"отчёт не найден, ссылка отозвана или срок её действия истёк.":"report not found: the link was revoked or its lifetime expired.",
+"событие уже покинуло ленту боёв. откройте карту, чтобы увидеть актуальные бои.":"the event has left the battle feed. Open the map to see current fights.",
+"загружаю данные боя…":"Loading battle data…",
+"не удалось получить данные боя. повторите запрос.":"could not load battle data. Try again.",
+"свой battle report":"Custom battle report",
+"отчёт создан вручную. киллмейлы для этого интервала не подгружались.":"Report created manually. Killmails for this interval were not loaded.",
+"к карте":"To map",
+"на карту":"To map",
+"← к карте":"← To map",
+"← на карту":"← To map",
+"↑ к карте":"↑ To map",
+"раздел отчёта":"Report section",
+"эффективность":"Efficiency",
+"эффективность сторон":"Side efficiency",
+"isk-эффективность":"ISK efficiency",
+"isk-эффективность стороны":"Side ISK efficiency",
+"% isk-эффективность":"% ISK efficiency",
+"% к прошлому часу":"% vs last hour",
+"как считается isk-эффективность":"How ISK efficiency is calculated",
+"isk-эффективность — доля ущерба, нанесённого противнику, от общего ущерба боя. расчёт по киллмейлам, поэтому стороны с малым числом потерь могут выглядеть выгоднее":"ISK efficiency is the share of damage dealt to the enemy out of total battle damage. It is based on killmails, so sides with few losses may score higher.",
+"завершён":"finished",
+"завершено":"Finished",
+"сторон":"Sides",
+"стороны определены эвристически по совместным атакам":"Sides are determined heuristically from shared attacks",
+"сгруппировано по киллмейлам текущего боя, не по долгосрочной статистике":"Grouped by killmails of the current fight, not long-term statistics",
+"стороны сгруппированы по киллмейлам текущего боя — состав определён":"Sides are grouped by killmails of the current fight — composition is",
+"корабелей в бою":"Ships in fight",
+"корабли в бою":"Ships in fight",
+"пилоты и корабли":"Pilots and ships",
+"пилот":"Pilot",
+"капиталы и интердикторы":"Capitals and interdictors",
+"интердикторы":"Interdictors",
+"капиталы":"Capitals",
+"состав противника":"Enemy composition",
+"порядок выбора целей":"Target priority",
+"первые потери":"First losses",
+"приоритетные роли":"Priority roles",
+"пилоты на killmail":"Pilots on killmail",
+"оружие":"Weapons",
+"чем наносил урон":"Weapons used",
+"тип урона: нет данных sde":"Damage type: no SDE data",
+"подкрепления":"Reinforcements",
+"выводы":"Conclusions",
+"выводы:":"Conclusions:",
+"состав:":"Composition:",
+"оружие:":"Weapons:",
+"первые потери:":"First losses:",
+"факторы (оценка):":"Factors (estimate):",
+"риск повторной встречи (оценка):":"Repeat encounter risk (estimate):",
+"риск повторной встречи (оценка":"Repeat encounter risk (estimate",
+"высокий":"high",
+"средний":"medium",
+"низкий":"low",
+"проверка точности: ":"Accuracy check: ",
+"прогноз: ":"forecast: ",
+"факт: ":"actual: ",
+"проверок пока нет: прогноз сверяется через 10 минут после записи.":"no checks yet: the forecast is verified 10 minutes after it is saved.",
+"проверок пока нет: прогноз сверяется через 10 минут после записи":"No checks yet: the forecast is verified 10 minutes after it is saved",
+"сейчас есть активный бой в этой системе.":"There is an active fight in this system now.",
+"сейчас активного боя в этой системе нет.":"There is no active fight in this system now.",
+"в отчёт попали только те, кто есть в killmail; логистика и поддержка часто не видны.":"Only pilots present in killmails are included; logistics and support are often not visible.",
+"в отчёт попали только те, кто есть в killmail":"Only pilots present in killmails are included",
+"логистика и поддержка часто не видны":"logistics and support are often not visible",
+"скопировать брифинг":"Copy briefing",
+"копировать eft":"Copy EFT",
+"пик: ":"Peak: ",
+"темп: ":"Rate: ",
+"урон по ролям кораблей":"Damage by ship role",
+"экспорт ▾":"Export ▾",
+"сохранить ссылку на отчёт":"Save report link",
+"ссылка на отчёт сохранена и скопирована":"Report link saved and copied",
+"система не найдена":"system not found",
+"укажите систему и интервал, затем сохраните отчёт":"Pick a system and interval, then save the report",
+"доступный диапазон (utc):":"Available range (UTC):",
+"секьюрити":"Security",
+"отчёт создан":"Report created",
+"короткая карта возможностей: что означают события и как работать с картой, лентой, фильтрами и battle report.":"a quick feature map: what events mean and how to use the map, feed, filters and battle report.",
+"события":"Events",
+"карточки":"Cards",
+"карточки и battle report":"Cards and Battle report",
+"фильтры и пресеты":"Filters and presets",
+"как читать мини-отчёт":"how to read the mini-report",
+"мини-отчёт по сторонам: стороны и корпорации сгруппированы по данным киллмейлов текущего боя.":"Side mini-report: sides and corporations are grouped by killmail data of the current fight.",
+"мини-отчёт по сторонам: стороны и корпорации сгруппированы по данным киллмейлов текущего боя":"Side mini-report: sides and corporations are grouped by killmail data of the current fight",
+"2+ общих атакующих и 2+ килла за 10 минут":"2+ shared attackers and 2+ kills in 10 minutes",
+"кемп — 2+ общих атакующих и 2+ килла в одной системе за 10 минут":"Camp — 2+ shared attackers and 2+ kills in one system within 10 minutes",
+"кемпы: 2+ общих атакующих и 2+ килла за 10 минут":"Camps: 2+ shared attackers and 2+ kills in 10 minutes",
+"бой — от":"Fight — from",
+"пилотов с общими киллами за":"pilots with shared kills over",
+"пилотов за":"pilots over",
+"потерь и":"losses and",
+"потерь за":"losses for",
+"потери за":"losses for",
+"потери за 30 мин":"Losses in 30 min",
+"потери за период":"Losses for period",
+"за выбранный период потерь нет.":"No losses in the selected period.",
+"за выбранный период потерь нет":"No losses in the selected period",
+"анализ":"Analyze",
+"24 ч":"24 h",
+"6 ч":"6 h",
+"30 мин":"30 min",
+"7 дней":"7 days",
+"8 условий":"8 conditions",
+"меньше минуты":"less than a minute",
+"минут":"minutes",
+"мин назад":"min ago",
+"ч назад":"h ago",
+"с назад":"s ago",
+"только что":"just now",
+"мин":"min",
+"млн":"M",
+"млрд":"B",
+"трлн":"T",
+"тыс.":"k",
+"тыс":"k",
+"потерь":"losses",
+"потери":"Losses",
+"потеря":"Loss",
+"потери — все погибшие корабли":"losses — all lost ships",
+"пилота":"pilots",
+"киллов":"kills",
+"килла":"kills",
+"килл":"kill",
+"кораблей":"ships",
+"корабля":"ships",
+"первых потерь":"first losses",
+"больше всего урона у":"Top damage:",
+"больше всего урона у ":"Top damage: ",
+"лучший по урону":"top damage",
+"топ потерь:":"top losses:",
+"топ потерь":"top losses",
+"маршрут:":"route:",
+"флот:":"fleet:",
+"жертвы:":"victims:",
+"идёт  ":"ongoing  ",
+"удержание":"holding",
+"пресетов":"presets",
+"можно сохранить не больше":"You can save no more than",
+"сохранён пресет «":"Preset saved “",
+"применён пресет «":"Preset applied “",
+"удалён пресет «":"Preset deleted “",
+"в фильтре":"in filter",
+"новый бой":"New fight",
+"не удалось открыть battle report":"Could not open battle report",
+"название отчёта?":"Report title?",
+"заметки (необязательно):":"Notes (optional):",
+"сформировано zames":"Generated by Zames",
+"стороны боя не определены — показаны общие данные.":"Sides could not be determined — general data shown.",
+"потери: ":"Losses: ",
+"уничтожено: ":"Destroyed: ",
+"пилоты: ":"Pilots: ",
+"ущерб: ":"Damage: ",
+"длительность: ":"Duration: ",
+"атака":"Attack",
+"без влияния":"No effect",
+"бустеры":"Boosters",
+"группировка":"Grouping",
+"логистика":"Logistics",
+"наблюдение":"Monitoring",
+"нулевой":"Null",
+"по времени":"By time",
+"по пилотам":"By pilots",
+"по ущербу":"By damage",
+"причина найдена":"Root cause found",
+"проверка":"Verification",
+"такл":"Tackle",
+"опасность":"Danger",
+"за час":"in the last hour",
+"все на zkillboard ↗":"All on zKillboard ↗",
+"на zkillboard":"on zKillboard",
+"и живут на сервере ограниченное время":"and stay on the server for a limited time",
+"макс":"max",
+"например corp":"e.g. Corp",
+"например darkside":"e.g. DarkSide",
+"только с капиталами":"Capitals only",
+"последняя":"latest",
+"в бою":"in fight",
+"по вратам":"in gates",
+"уничтожили":"destroyed",
+"от 1 млрд":"from 1B",
+"от 10 млрд":"from 10B",
+"от 100 млн":"from 100M",
+"от 100 млрд":"from 100B",
+"невозможно":"impossible",
+"ожидание":"waiting",
+"атаке":"attack",
+"бой без сторон":"Fight without sides",
+"бой без стоимости":"Fight without value",
+"бой без атакующих":"Fight without attackers",
+"при потерях":"with losses",
+"без потерь":"without losses",
+"капсула":"capsule",
+"нет киллов":"no kills",
+"не удалось скопировать":"Could not copy",
+"ошибка":"error",
+"готовлю ссылку…":"Preparing link…",
+"событий нет":"No events",
+"высокая":"High",
+"средняя":"Medium",
+"низкая":"Low",
+"открыть на zkillboard":"open on zKillboard",
+"жертв нет":"no victims",
+"пилоты не указаны":"pilots not specified",
+"клик по стороне или кораблю — фильтр":"click a side or ship to filter",
+"в одной системе":"in one system",
+"горячий кемп":"hot camp",
+"горячий":"hot",
+"закрыть карточку":"Close card",
+"новости":"News",
+"патчноуты":"patch notes",
+"сообщество":"community",
+"после получения полного доступа":"after getting full access",
+"ганги (скрыты":"Gangs (hidden",
+"кемпы (скрыты":"Camps (hidden",
+"крупных боёв":"large fights",
+"крупных боя":"large fights",
+"гангов":"gangs",
+"кемпов":"camps",
+"чаще гибнут":"most losses",
+"лента на связи":"feed live",
+"лента недоступна":"feed unavailable",
+"завершённый бой":"Finished fight",
+"завершённых боёв":"finished fights",
+"завершённых боя":"finished fights",
+"событие":"event",
+"событий":"events",
+"локация неизвестна":"Location unknown",
+"в истории":"in history",
+"выберите систему":"Select a system",
+"пока нет данных по этой системе.":"No data for this system yet.",
+"последние киллы обновляются автоматически":"Latest kills update automatically",
+"проверяю последние киллы…":"Checking latest kills…",
+"введите название пресета":"Enter preset name",
+"сервер не отвечает.":"Server is not responding.",
+"инцидент":"Incident",
+"работы":"Maintenance",
+"крупных":"large",
+"аналитика":"Analytics",
+"брифинга":"briefing",
+"внешних":"external",
+"готовлю":"preparing",
+"доли":"shares",
+"замечено":"seen",
+"интерактивный":"interactive",
+"исправлено":"fixed",
+"истории":"history",
+"карточках":"cards",
+"карточке":"card",
+"кемпа":"camp",
+"колесом":"wheel",
+"колонки":"columns",
+"команды":"commands",
+"копирование":"copying",
+"кораблями":"ships",
+"короткую":"short",
+"корпораций":"corporations",
+"кэше":"cache",
+"локация":"location",
+"меню":"menu",
+"мобильная":"mobile",
+"мыши":"mouse",
+"наборов":"sets",
+"настроек":"settings",
+"недоступно":"unavailable",
+"неизвестна":"unknown",
+"обновление":"update",
+"опасности":"danger",
+"основан":"founded",
+"периоды":"periods",
+"поиске":"search",
+"поиском":"search",
+"полноэкранном":"fullscreen",
+"потерях":"losses",
+"появятся":"will appear",
+"приложение":"app",
+"проверяю":"checking",
+"происходило":"happened",
+"прыжках":"jumps",
+"пуста":"empty",
+"расстояние":"distance",
+"расстояния":"distance",
+"региона":"region",
+"регионом":"region",
+"свернуть":"collapse",
+"сводку":"summary",
+"сервисов":"services",
+"состоянии":"status",
+"сохраняемые":"saved",
+"сохранённых":"saved",
+"ссылки":"links",
+"статистика":"Statistics",
+"стоимости":"value",
+"страница":"page",
+"тихий":"quiet",
+"уникальные":"unique",
+"участниках":"participants",
+"участников":"participants",
+"ушло":"left",
+"финальный":"final",
+"флота":"fleet",
+"чаще":"more often",
+"элементу":"item",
+"эффективности":"efficiency",
+"вводить":"typing",
+"флот":"Fleet",
+"доли кораблей":"Ship shares",
+"доли альянсов атакующих":"Attacker alliance shares",
+"атакующих":"attackers",
+"уведомления":"notifications",
+"разрешены":"allowed",
+"разрешить":"allow",
+"панель":"panel",
+"отзываю…":"revoking…",
+"публичная ссылка отозвана":"public link revoked",
+"не удалось отозвать ссылку":"could not revoke link",
+"сначала откройте сохранённый отчёт":"open a saved report first",
+"кемп — 2+ общих атакующих и 2+ килла в одной системе за 10 минут.":"camp — 2+ shared attackers and 2+ kills in one system in 10 minutes.",
+"меняют карту и сводку. лента боёв всегда показывает все активные события.":"change the map and summary. The battle feed always shows all active events.",
+"везде":"all",
+"система, бой, альянс или корп":"system, fight, alliance or corp",
+"только события, где участвовали капиталы: дредноуты, карьеры, fax, суперкарьеры, титаны, rorqual, лансеры и командные карьеры":"only events with capitals: dreadnoughts, carriers, FAX, supercarriers, titans, Rorqual, lancers and command carriers",
+"пресеты сохраняют набор фильтров в браузере. клавиши:":"presets store a filter set in the browser. Keys:",
+"если конец в будущем, отчёт обновляется автоматически.":"if the end time is in the future, the report updates automatically.",
+"фильтры меняют карту и сводку, а лента показывает все видимые события. в режиме червоточин ганги и кемпы скрыты.":"filters change the map and summary, and the feed shows all visible events. Gangs and camps are hidden in wormhole mode.",
+"приближайте карту кнопками или колесом мыши. перетаскивайте карту, чтобы перемещаться по ней.":"zoom the map with the buttons or the mouse wheel. Drag the map to move around it.",
+"легенда объясняет обозначения. её можно свернуть кнопкой «скрыть»; в режиме червоточин ганги и кемпы не отображаются.":"the legend explains the symbols. You can collapse it with the «Hide» button; gangs and camps are not shown in wormhole mode.",
+"«сейчас» показывает активные события, «история» — завершённые бои. карточка раскрывается в battle report, кнопки ведут на карту и zkillboard.":"«Now» shows active events, «History» shows finished fights. A card opens as a battle report, and the buttons go to the map and zKillboard.",
+"клик по стороне или кораблю включает фильтр; повторный клик по тому же элементу снимает его. в карточке есть маршрут, ссылка на zkillboard, battle report и экспорт.":"click a side or a ship to apply the filter; click the same item again to clear it. A card has a route, a zKillboard link, a battle report and export.",
+"рандом":"random",
+"отчётов:":"reports:",
+"хранение":"stored",
+"дн.":"d",
+"например: бой за jita":"e.g. Battle for Jita",
+"конец в будущем — живой отчёт: данные обновляются автоматически до указанного времени.":"an end time in the future makes a live report: data updates automatically until that time.",
+"отчёт можно изменить по времени или обновить после создания.":"you can edit the report time range or refresh it after creation.",
+"в атаке:":"attacking:",
+"в атаке":"attacking",
+"атак.":"attackers",
+"мини-отчёт по сторонам: стороны и корпорации сгруппированы по данным киллмейлов текущего боя; флаг «предположительно» означает эвристическую группировку. состав — корабли, замеченные в киллмейлах, а не полный ростер флота; потери — все погибшие корабли.":"side mini-report: sides and corporations are grouped by killmail data of the current fight; the «estimated» flag means heuristic grouping. Fleet = ships seen in killmails, not the full fleet roster; losses = all destroyed ships.",
+"неофициальный фанатский проект.":"unofficial fan project.",
+"данные zkillboard и ccp (esi, sde). неофициальный фанатский проект.":"data from zKillboard and CCP (ESI, SDE). Unofficial fan project.",
+"вы ·":"you ·",
+"в режиме":"in mode",
+"активный бой в системе сейчас":"active fight in system now",
+"последний килл в системе":"last kill in system",
+"киллов в системе за 30 мин":"kills in system in 30 min",
+"киллов у соседних систем за 15 мин":"kills in neighboring systems in 15 min",
+"ганг или кемп в системе":"gang or camp in system",
+"капиталы в составе боя":"capitals in battle",
+"атакующих за 30 мин":"attackers in 30 min",
+"кольцо — активный бой, его размер растёт с числом потерь. пятно — потери за период. линия со стрелками — путь ганга по вратам.":"a ring is an active fight; its size grows with the number of losses. A heat spot is losses for the period. A line with arrows is the gang route along stargates.",
+"секьюрити: ≥0,45 — высокий, 0–0,45 — низкий, ≤0 — нулевой. клик по событию открывает карточку и выделяет его в ленте.":"security: ≥0.45 — high, 0–0.45 — low, ≤0 — null. Click an event to open its card and highlight it in the feed.",
+"начните вводить название системы или региона в поиске карты. найденная система приближается, получает кольцо выбора и короткую пульсацию.":"start typing a system or region name in the map search. The found system is focused, gets a selection ring and a short pulse.",
+"в режиме wormholes работает отдельный поиск: выберите систему, чтобы увидеть её таймлайн и последние киллы.":"in Wormholes mode a separate search works: select a system to see its timeline and latest kills.",
+"— 2+ общих атакующих и 2+ килла за 10 минут.":"— 2+ common attackers and 2+ kills in 10 minutes.",
+"карточка показывает тип, расстояние, эффективность или опасность, главные цифры. в battle report есть вкладки: участники, сводка, хронология, урон, состав, графики и брифинг fc.":"the card shows type, distance, efficiency or danger, and key numbers. The battle report has tabs: participants, summary, timeline, damage, composition, charts and FC briefing.",
+"в участниках ники пилотов, названия кораблей, корпораций и альянсов ведут на zkillboard. иконки корпораций и логотипы альянсов тоже кликабельны.":"in participants, pilot names, ship, corporation and alliance names link to zKillboard. Corporation icons and alliance logos are clickable too.",
+"тип, безопасность, «капиталы», радиус от точки отсчёта, пороги пилотов, потерь и isk, период, регион, альянс, корпорация и корабль.":"type, security, Capitals, radius from the origin, pilot, loss and ISK thresholds, period, region, alliance, corporation and ship.",
+"пресеты сохраняют набор фильтров в браузере. клавиши: / — поиск, f — фильтры, t — тема, esc — закрыть.":"presets store a filter set in the browser. Keys: / — search, F — filters, T — theme, Esc — close.",
+"в battle report доступны png и jpeg карточки отчёта, печать, html, csv, json и копирование ссылки или брифинга fc. экспорт рисуется локально в браузере, без внешних сервисов.":"in the battle report you can export PNG and JPEG report cards, print, HTML, CSV, JSON, and copy the link or FC briefing. Export is rendered locally in the browser without external services.",
+"сводка, события, цены plex и large skill injector из esi, статус tranquility, ущерб за час, топ альянсов, новости eve online и ваша система.":"summary, events, PLEX and Large Skill Injector prices from ESI, Tranquility status, hourly damage, top alliances, EVE Online news and your system.",
+"ничего не найдено. попробуйте «фильтр», «отчёт», «карта» или «уведомления».":"nothing found. Try «filter», «report», «map» or «notifications».",
+"2.0 — сохранённые отчёты, периоды и настройки":"2.0 — Saved reports, periods and settings",
+"сохраняемые ссылки battle report, статистика за 6 ч / 24 ч / 7 дней, панель настроек, миникарта, поиск по справке, pwa-обновление и вебхуки алертов.":"saved battle report links, statistics for 6 h / 24 h / 7 days, settings panel, minimap, help search, PWA update and alert webhooks.",
+"1.9 — поиск, battle report и экспорт":"1.9 — Search, battle report and export",
+"подсветка найденной системы на карте и в режиме червоточин; кликабельные пилоты, корабли, корпорации и альянсы в battle report; экспорт png и jpeg; исправлено сохранение деталей киллов и урона в состоянии; справка в карточках.":"highlight of the found system on the map and in wormhole mode; clickable pilots, ships, corporations and alliances in battle report; PNG and JPEG export; fixed saving of kill details and damage in state; help in cards.",
+"1.8 — пилоты в battle report и api":"1.8 — Pilots in battle report and API",
+"пилоты с никами, иконками корпораций и кораблей; стороны рядом и в три колонки; имена пилотов через esi с fallback на id; дедупликация киллов, эндпоинты /api/help, /api/doctrines, /api/trends и финальный удар.":"pilots with names, corporation and ship icons; sides side by side in three columns; pilot names via ESI with fallback to ID; kill deduplication, /api/help, /api/doctrines, /api/trends endpoints and final blow.",
+"1.7 — battle report и меню vds":"1.7 — Battle report and VDS menu",
+"логотипы альянсов и корпораций, команды сторон с метриками потерь и нанесённого ущерба, кораблями в бою и полосами эффективности; меню sudo zames по разделам.":"alliance and corporation logos, side teams with loss and damage metrics, ships in battle and efficiency bars; sudo zames menu by sections.",
+"1.6 — справка, капиталы и единые карточки":"1.6 — Help, capitals and unified cards",
+"справка отдельным окном; фильтр «капиталы»; клик по стороне или кораблю включает фильтр; клик по системе на карте выделяет карточку.":"separate help window; Capitals filter; click a side or ship to apply the filter; click a system on the map to highlight its card.",
+"1.5 — полный экран и бегущая строка":"1.5 — Fullscreen and news ticker",
+"фильтр в полноэкранном режиме; цвета сторон и расстояния разведены с безопасностью; plex, large skill injector, изменение ущерба, рекорд и топ альянсов.":"filter in fullscreen mode; side and distance colors separated from security; PLEX, Large Skill Injector, damage change, record and top alliances.",
+"1.4 — карточки флиткома":"1.4 — Fleet command cards",
+"строка фк: расстояние в прыжках, эффективность сторон, опасность кемпа; клик по логотипу альянса ведёт на главную.":"FC row: jump distance, side efficiency, camp danger; click an alliance logo to go to the home page.",
+"1.3 — кемпы и живые данные":"1.3 — Camps and live data",
+"оценка опасности и горячий кемп; sse; статистика за период; фильтр по альянсу и корпорации; маршрут на карте; экспорт json и отчёта.":"danger estimate and hot camp; SSE; period statistics; alliance and corporation filter; route on the map; JSON and report export.",
+"1.2 — червоточины и тур":"1.2 — Wormholes and tour",
+"режим червоточин со своей картой и поиском; таймлайн потерь; легенда; интерактивный тур.":"wormhole mode with its own map and search; loss timeline; legend; interactive tour.",
+"1.1 — основа":"1.1 — Foundation",
+"карта боёв, лента, фильтры, история, кластеры, поиск-команды, горячие клавиши, тихий режим и мобильная лента.":"battle map, feed, filters, history, clusters, search commands, hotkeys, quiet mode and mobile feed.",
+"обзор боя":"Battle overview",
+"ключевые цифры":"Key numbers",
+"ключевые моменты":"Key moments",
+"доля ущерба сторон":"Damage share by side",
+"урон по ролям":"Damage by role",
+"доля ущерба":"Damage share",
+"нанесено":"Dealt",
+"потеряно":"Lost",
+"первая потеря":"first loss",
+"самая дорогая потеря":"most expensive loss",
+"последняя потеря":"last loss",
+"пик активности":"peak activity",
+"всего киллов":"total kills",
+"средний темп":"average rate",
+"топ корпораций":"top corporations",
+"топ альянсов":"top alliances",
+"альянсы и корпорации":"alliances and corporations",
+"капиталы в бою":"capitals in fight",
+"средняя эффективность":"average efficiency",
+"макс. урон":"max damage",
+"потери по минутам":"kills per minute",
+"стороны боя":"fight sides",
+"сводка боя":"battle summary",
+"пилоты в боях":"pilots in fights",
+"ущерб в боях":"ISK in fights",
+"капиталы в боях":"capitals in fights",
+"горячие регионы":"hot regions",
+"топ событий":"top events",
+"закрыть сводку":"close summary",
+"закрепить сводку":"pin summary",
+"всего событий":"total events",
+"за последний час":"in the last hour",
+"к прошлому часу":"vs last hour",
+"топ систем за период":"top systems for period",
+"все регионы":"all regions",
+"выберите регион":"select region",
+"потери за 24 часа":"Losses in 24 hours",
+"потери за 7 дней":"Losses in 7 days",
+"потери за 6 часов":"Losses in 6 hours",
+"живые данные":"live data",
+"обновляется автоматически":"updates automatically",
+"наведите на кнопку «сводка»":"hover the Summary button",
+"последние события":"latest events",
+"горячие системы":"hot systems",
+"топ боёв":"top fights",
+"топ гангов":"top gangs",
+"топ кемпов":"top camps",
+"без событий":"no events",
+"нет активных событий":"no active events",
+"ущерб за час":"damage in the last hour",
+"рынок":"Market",
+"средняя цена esi":"average ESI price",
+"сервисы и группы":"Services and groups",
+"прочее":"Other",
+"следить":"Watch",
+"не следить":"Unwatch",
+"период":"Period",
+"статистика потерь":"Loss statistics",
+"статистика потерь доступна с полным доступом.":"Loss statistics are available with full access.",
+"ввести пароль":"Enter password",
+"сводка new eden":"New Eden summary",
+"сейчас в new eden":"Now in New Eden",
+"весь new eden":"All New Eden",
+"вся карта":"Whole map",
+"на всей карте":"on the whole map",
+"в радиусе":"within",
+"пр. от":"jumps from",
+"вне карты":"off map",
+"обновить":"refresh",
+"обновить список":"refresh list",
+"открыть карту":"open map",
+"открыть ленту":"open feed",
+"открыть отчёт":"open report",
+"показать на карте":"show on map",
+"показать в ленте":"show in feed",
+"система":"System",
+"системы":"systems",
+"систем":"systems",
+"регион":"Region",
+"регионы":"Regions",
+"пилоты":"Pilots",
+"пилотов":"pilots",
+"потеряно кораблей":"ships lost",
+"потеряно isk":"ISK lost",
+"нанесено isk":"ISK dealt",
+"эффективность стороны":"side efficiency",
+"ущерб стороны":"side losses",
+"кораблей в бою":"ships in fight",
+"кораблей потеряно":"ships lost",
+"средний темп, килл/мин":"average rate, kills/min",
+"пик киллов в минуту":"peak kills per minute",
+"завершённые бои":"Finished fights",
+"активные бои, ганги и кемпы":"Active fights, gangs and camps",
+"потери по часам":"Losses by hour",
+"топ потерь по кораблям":"Top ship losses",
+"самые дорогие потери":"Most expensive losses",
+"топ по урону":"Top damage",
+"финальный удар (final blow)":"Final blow",
+"финальный удар":"final blow",
+"добил":"final blow on",
+"уровень риска":"Risk level",
+"это оценка по факторам, не вероятность.":"This is an estimate from factors, not a probability.",
+"проверка точности":"Accuracy check",
+"сбылось":"confirmed",
+"сбылся":"confirmed",
+"не сбылся":"missed",
+"прогноз":"forecast",
+"факт":"actual",
+"сбылось 1 из":"Matched 1 of",
+"оценка":"estimate",
+"предположительно":"estimated",
+"участники":"Participants",
+"сводка":"Summary",
+"хронология":"Timeline",
+"урон":"Damage",
+"состав":"Composition",
+"графики":"Charts",
+"брифинг fc":"FC briefing",
+"назад":"ago",
+"готово":"Done",
+"далее":"Next",
+"пропустить":"Skip",
+"шаг":"Step",
+"история версий":"Version history",
+"версия":"Version",
+"начать обучение":"Start tour",
+"закрыть обучение":"Close tutorial",
+"закрыть настройки":"Close settings",
+"закрыть справку":"Close help",
+"закрыть фильтры":"Close filters",
+"закрыть фильтры карты":"Close map filters",
+"открыть фильтры":"Open filters",
+"открыть фильтры карты":"Open map filters",
+"сбросить фильтры":"Reset filters",
+"сбросить все фильтры":"Reset all filters",
+"поиск системы":"Search system",
+"поиск систем":"System search",
+"поиск по справке":"Search help",
+"поиск по справке: фильтры, отчёт, карта…":"Search help: filters, report, map…",
+"пусто":"empty",
+"ничего не найдено":"Nothing found",
+"попробуйте":"try",
+"например":"for example",
+"любой":"any",
+"любое":"any",
+"все":"all",
+"свои":"Mine",
+"свой":"Custom",
+"своих отчётов пока нет": "No custom reports yet",
+"поиск по отчётам":"Search reports",
+"название, система, заметки":"Title, system, notes",
+"созданный отчёт сохраняется в разделе «отчёты» → «свои»":"The created report is saved in Reports → Mine.",
+
+"всё":"all",
+"тип":"Type",
+"тип событий":"Event type",
+"безопасность систем":"System security",
+"любая безопасность":"Any security",
+"дополнительные условия":"Advanced filters",
+"что показывать":"What to show",
+"период потерь":"Loss period",
+"период статистики":"Stats period",
+"мин. пилотов":"Min pilots",
+"минимум пилотов":"Minimum pilots",
+"мин. потерь":"Min losses",
+"минимум потерь":"Minimum losses",
+"мин. ущерб":"Min damage",
+"минимальный ущерб":"Minimum damage",
+"радиус":"Radius",
+"точка отсчёта":"Origin",
+"сбросить точку отсчёта":"Reset origin",
+"отсчёт":"Origin",
+"пресеты фильтров":"Filter presets",
+"название пресета":"Preset name",
+"название набора":"Set name",
+"сохранить":"Save",
+"удалить":"Delete",
+"удалить пресет":"Delete preset",
+"применить пресет":"Apply preset",
+"фильтры не заданы":"No filters set",
+"активен 1 фильтр":"1 filter active",
+"фильтры карты":"Map filters",
+"легенда":"Legend",
+"показать":"Show",
+"скрыть":"Hide",
+"настройки":"Settings",
+"справка":"Help",
+"отчёт":"Report",
+"отчёты":"Reports",
+"карта":"Map",
+"миникарта":"Minimap",
+"приблизить":"Zoom in",
+"отдалить":"Zoom out",
+"сменить тему":"Change theme",
+"сменить тему оформления":"Change color theme",
+"темная":"Dark",
+"светлая":"Light",
+"очень тёмная":"Very dark",
+"тема":"Theme",
+"тема: светлая · нажмите, чтобы сменить":"Theme: light · click to change",
+"тема: тёмная · нажмите, чтобы сменить":"Theme: dark · click to change",
+"тема: очень тёмная · нажмите, чтобы сменить":"Theme: very dark · click to change",
+"загрузка карты…":"Loading map…",
+"загрузка battle report":"Loading battle report",
+"загружаю данные…":"Loading data…",
+"загружаю данные карты и ленты…":"Loading map and feed data…",
+"загружаю данные ленты…":"Loading feed data…",
+"загружаю данные ленты":"Loading feed data",
+"загружаю статус eve online…":"Loading EVE Online status…",
+"подключение":"Connecting",
+"нет связи":"Offline",
+"нет связи · кэш":"Offline · cache",
+"нет связи с сервером":"No connection to server",
+"лента боёв":"Battle feed",
+"лента активна":"Feed is live",
+"лента молчит":"Feed is quiet",
+"лента zkillboard активна":"zKillboard feed is live",
+"пока тихо":"Quiet for now",
+"пока тихо — гангов нет":"Quiet for now — no gangs",
+"пока тихо — крупных боёв нет":"Quiet for now — no large fights",
+"пока тихо — крупных боёв, гангов и кемпов нет":"Quiet for now — no large fights, gangs or camps",
+"сохранённые данные":"Cached data",
+"обновлено —":"updated —",
+"обновлено — ":"updated — ",
+"загрузка…":"loading…",
+"сеть недоступна":"Network unavailable",
+"повторить":"Retry",
+"повторю запрос автоматически":"Will retry automatically",
+"ошибка сети":"network error",
+"ошибка api":"API error",
+"нет доступа":"No access",
+"доступ закрыт":"Access restricted",
+"базовый доступ":"basic access",
+"полный доступ":"Full access",
+"полный доступ получен":"Full access granted",
+"неверный пароль":"Wrong password",
+"войти через eve":"Sign in with EVE",
+"выйти":"Log out",
+"пароль darkside":"DarkSide password",
+"вход через eve":"EVE sign-in",
+"внешний вид, уведомления и локальные данные":"Appearance, notifications and local data",
+"панель управления":"Control panel",
+"версия приложения":"App version",
+"движение и анимации":"Motion and animations",
+"меньше анимации":"Less motion",
+"меньше анимации: включено":"Less motion: on",
+"меньше анимации: выключено":"Less motion: off",
+"уведомления о боях в отслеживаемых системах":"Notifications for fights in watched systems",
+"разрешить уведомления":"Allow notifications",
+"уведомления разрешены":"Notifications allowed",
+"уведомления не разрешены":"Notifications not allowed",
+"уведомления недоступны в этом браузере":"Notifications are not available in this browser",
+"не удалось запросить уведомления":"Could not request notifications",
+"очистить кэш":"Clear cache",
+"локальный кэш очищен":"Local cache cleared",
+"локальный кэш ленты и карты":"Local feed and map cache",
+"настройки хранятся в этом браузере. сохранённые battle report доступны по ссылке /r/<id> и живут на сервере ограниченное время.":"Settings are stored in this browser. Saved battle reports are available by link /r/<id> and stay on the server for a limited time.",
+"фильтров:":"Filters:",
+"активно фильтров:":"Active filters:",
+"сторон:":"Sides:",
+"всего потерь:":"Total losses:",
+"всего потерь":"Total losses",
+"всего":"Total",
+"ущерб":"Damage",
+"уничтожено":"Destroyed",
+"длительность":"Duration",
+"система:":"System:",
+"начало:":"Start:",
+"конец:":"End:",
+"создано:":"Created:",
+"начало":"Start",
+"конец":"End",
+"описание боя":"Battle description",
+"факты":"Quick facts",
+"закрыть":"Close",
+"все сохранённые отчёты":"all saved reports",
+"сохранённые отчёты":"saved reports",
+"все созданные ранее battle report":"all previously created battle reports",
+"изменить время":"edit time",
+"создать отчёт":"create report",
+"создано":"created",
+"живой":"live",
+"ссылка":"link",
+"заметки":"notes",
+"необязательно":"optional",
+"отмена":"cancel",
+"отчёт обновлён":"report updated",
+"не удалось обновить отчёт":"could not update the report",
+"отчёт не сохранён":"report is not saved",
+"неверный формат времени":"invalid time format",
+"отчёт не найден":"report not found",
+"сохранённых отчётов пока нет.":"no saved reports yet.",
+"загружаю…":"loading…",
+"открываю отчёт…":"opening report…",
+"создаю отчёт…":"creating report…",
+"не удалось создать отчёт":"could not create report",
+"ошибка создания отчёта":"report creation error",
+"неверные данные отчёта":"invalid report data",
+"укажите начало и конец интервала":"set start and end time",
+"конец должен быть позже начала":"end must be later than start",
+"за этот интервал киллов нет":"no kills in this interval",
+"не удалось собрать отчёт":"could not build the report",
+"нужен полный доступ":"full access required",
+"не удалось загрузить отчёты":"could not load reports",
+"сохранить ссылку":"Save link",
+"поделиться":"Share",
+"отозвать ссылку":"revoke link",
+"ссылка сохранена":"Link saved",
+"экспорт":"Export",
+"печать":"Print",
+"копировать ссылку":"Copy link",
+"копировать отчёт":"Copy report",
+"скопировано":"Copied",
+"не удалось":"Failed",
+"ссылка скопирована":"Link copied",
+"отчёт скопирован в буфер":"Report copied to clipboard",
+"выход":"exit",
+"строка":"ticker",
+"пауза":"Pause",
+"повтор":"repeat",
+"сброс":"Reset",
+"запустить повтор":"Start replay",
+"ход повтора боя":"Battle replay timeline",
+"таблица данных":"Data table",
+"точек меньше 5 — показана таблица":"Fewer than 5 points — table shown",
+"точка":"Point",
+"минута":"Minute",
+"время":"Time",
+"роль":"Role",
+"роли":"Roles",
+"пилоты без урона":"Pilots without damage",
+"пилоты по нанесённому урону":"Pilots by damage dealt",
+"типы кораблей по урону":"Ship types by damage",
+"пилоты, замеченные к каждой минуте":"Pilots seen by each minute",
+"пилоты, замеченные к каждой минуте — это не число пилотов на гриде":"Pilots seen by each minute is not the number of pilots on grid.",
+"каденция киллов во времени":"Kill cadence over time",
+"киллы по времени":"Kills over time",
+"пик":"Peak",
+"темп":"Rate",
+"килл/мин":"kills/min",
+"весь список":"Whole list",
+"новых событий":"New events",
+"новая жертва":"New victim",
+"неизвестно":"Unknown",
+"нет данных":"No data",
+"нет данных sde":"No SDE data",
+"сторона":"Side",
+"стороны":"Sides",
+"пилоты в событиях":"pilots in events",
+"ущерб в событиях":"ISK in events",
+"капиталы в событиях":"capitals in events",
+"изменение":"Change",
+"больше всех теряют:":"Top losses:",
+"регион статистики":"Stats region",
+"запрещены":"blocked",
+"потерян":"lost",
+"обновляется":"live",
+"обновлено":"updated",
+"сохранённых наборов пока нет.":"No saved sets yet.",
+"darkside скрыт":"DarkSide hidden",
+"найдено":"found",
+"всего найдено":"total found",
+/*EN_DICT*/
+};
+var EN_UNITS={ч:'h',с:'s',мин:'min',м:'m'};
+var EN_EXACT={'нет':'no','да':'yes'};
+var EN_PATTERNS=[
+  [/(\d+)\s*потер(?:я|и|ь) на /g,(m,n)=>`${n} ${+n===1?'loss':'losses'} worth `],
+  [/(^|\s)в (\d{2}:\d{2})/g,'$1at $2'],
+  [/Бой — от (\d+) потерь и (\d+) пилотов за (\d+) минут\./g,'Fight — from $1 losses and $2 pilots in $3 minutes.'],
+  [/Ганг — (\d+)–(\d+) пилотов с общими киллами за (\d+) минут\./g,'Gang — $1–$2 pilots with shared kills in $3 minutes.'],
+  [/—\s*от (\d+) потерь и (\d+) пилотов за (\d+) мин(?:ут[ауы]?)?\./g,'— from $1 losses and $2 pilots in $3 min.'],
+  [/—\s*(\d+)–(\d+) пилотов с общими киллами за (\d+) мин(?:ут[ауы]?)?\./g,'— $1–$2 pilots with shared kills in $3 min.'],
+  [/Сбылось (\d+) из (\d+)\./g,'Matched $1 of $2.'],
+  [/Проверка точности: Проверок пока нет: прогноз сверяется через 10 минут после записи\./g,'Accuracy check: no checks yet: the forecast is verified 10 minutes after it is saved.'],
+  [/Проверка точности: (.+)$/g,'Accuracy check: $1'],
+  [/за (\d+) мин(?:ут[ауы]?)?(?![А-Яа-яЁё])/g,'in $1 min'],[/за (\d+) ч(?:ас(?:а|ов)?)?(?![А-Яа-яЁё])/g,'in $1 h'],[/за (\d+) с(?:екунд[аы]?)?(?![А-Яа-яЁё])/g,'in $1 s'],
+  [/за (\d+) (?:день|дня|дней)/g,'in $1 days'],
+  [/(\d+)\s*мин(?:ут[ауы]?)?\s*назад/g,'$1 min ago'],[/(\d+)\s*ч(?:ас(?:а|ов)?)?\s*назад/g,'$1 h ago'],[/(\d+)\s*с(?:екунд[аы]?)?\s*назад/g,'$1 s ago'],
+  [/(\d+)\s*(?:день|дня|дней)\s*назад/g,'$1 days ago'],
+  [/(\d+)\s*килл(?:а|ов)?(?![А-Яа-яЁё])/g,(m,n)=>`${n} ${+n===1?'kill':'kills'}`],
+  [/(\d+)\s*пилот(?:а|ов)?(?![А-Яа-яЁё])/g,(m,n)=>`${n} ${+n===1?'pilot':'pilots'}`],
+  [/(\d+)\s*потер(?:я|и|ь)(?![А-Яа-яЁё])/g,(m,n)=>`${n} ${+n===1?'loss':'losses'}`],
+  [/(\d+)\s*корабл(?:ь|я|ей)(?![А-Яа-яЁё])/g,(m,n)=>`${n} ${+n===1?'ship':'ships'}`],
+  [/(\d+)\s*сторон(?:а|ы)?(?![А-Яа-яЁё])/g,(m,n)=>`${n} ${+n===1?'side':'sides'}`],
+  [/(\d+)\s*кемп(?:а|ов)?(?![А-Яа-яЁё])/g,(m,n)=>`${n} ${+n===1?'camp':'camps'}`],
+  [/(\d+)\s*ганг(?:а|ов)?(?![А-Яа-яЁё])/g,(m,n)=>`${n} ${+n===1?'gang':'gangs'}`],
+  [/(\d+)\s*бо(?:й|я|ёв)(?![А-Яа-яЁё])/g,(m,n)=>`${n} ${+n===1?'fight':'fights'}`],
+  [/(\d+)\s*систем(?:а|ы)?(?![А-Яа-яЁё])/g,(m,n)=>`${n} ${+n===1?'system':'systems'}`],
+  [/(\d+)\s*корпорац(?:ия|ии|ий)(?![А-Яа-яЁё])/g,(m,n)=>`${n} ${+n===1?'corporation':'corporations'}`],
+  [/(\d+)\s*альянс(?:а|ов)?(?![А-Яа-яЁё])/g,(m,n)=>`${n} ${+n===1?'alliance':'alliances'}`],
+  [/(\d+)\s*прыж(?:ок|ка|ков)(?![А-Яа-яЁё])/g,(m,n)=>`${n} ${+n===1?'jump':'jumps'}`],
+  [/(\d+)\s*минут(?:а|ы)?(?![А-Яа-яЁё])/g,(m,n)=>`${n} ${+n===1?'minute':'minutes'}`],
+  [/(\d+)\s*час(?:а|ов)?(?![А-Яа-яЁё])/g,(m,n)=>`${n} ${+n===1?'hour':'hours'}`],
+  [/(\d+)\s*дн(?:я|ей|\.)(?![А-Яа-яЁё])/g,(m,n)=>`${n} days`],
+  [/(\d+)\s*из\s+(\d+)/g,'$1 of $2'],
+  [/(\d+)% к прошлому часу/g,'$1% vs last hour'],
+  [/Фильтров: (\d+)/g,'Filters: $1'],[/Активно фильтров: (\d+)/g,'Active filters: $1'],
+  [/Сторон: (\d+)/g,'Sides: $1'],[/не дальше (\d+)/g,'within $1'],
+  [/(\d+)\s*атак\./g,'$1 attackers'],[/(\d+)\s*атакующих за (\d+)\s*мин/g,'$1 attackers in $2 min'],
+  [/(\d+)\s*ч(?![А-Яа-яЁё])/g,'$1 h'],[/(\d+)\s*мин(?:ут[ауы]?)?(?![А-Яа-яЁё])/g,'$1 min'],
+  [/≤ (\d+) пр\. от/g,'≤ $1 jumps from'],
+  [/в радиусе (\d+) прыж\S* от/g,'within $1 jumps of'],
+  [/Потери за (\d+) ч(?![А-Яа-яЁё])/g,'Losses in $1 hours'],
+  [/Потери за 7 дней/g,'Losses in 7 days'],
+  [/Отчётов: (\d+) · хранение (\d+) дн\./g,'Reports: $1 · stored $2 d'],[/Отчётов: (\d+) из (\d+) · хранение (\d+) дн\./g,'Reports: $1 of $2 · stored $3 d'],[/Хранение (\d+) дн\./g,'Stored $1 d'],
+  [/Интервал старше доступного диапазона \((\d+) ч\)\. Доступно с ([0-9T:\-Z]+) по ([0-9T:\-Z]+)/g,'Interval is older than the available range ($1 h). Available from $2 to $3'],
+  [/Открыть (.+) на zKillboard/g,'Open $1 on zKillboard']
+];
+var EN_LOWER={},EN_RE=null;
+for(const k of Object.keys(EN_TEXT)) EN_LOWER[k.toLowerCase()]=EN_TEXT[k];
+var EN_KEYS=Object.keys(EN_TEXT).sort((a,b)=>b.length-a.length).map(k=>k.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));
+var RU_LETTER=/[А-Яа-яЁё]/;
+function adaptCase(src,val){if(src[0]&&src[0]===src[0].toUpperCase()&&src[0]!==src[0].toLowerCase()&&val[0]&&val[0]===val[0].toLowerCase()) return val[0].toUpperCase()+val.slice(1);return val}
+function trEn(text){
+  if(uiLang!=='en'||typeof text!=='string'||!RU_LETTER.test(text)) return text;
+  const m=text.match(/^(\s*)([\s\S]*?)(\s*)$/),lead=m[1],core=m[2],trail=m[3];
+  if(!core) return text;
+  const lc=core.toLowerCase();
+  if(EN_LOWER[lc]!==undefined) return lead+adaptCase(core,EN_LOWER[lc])+trail;
+  if(EN_EXACT[lc]!==undefined) return lead+adaptCase(core,EN_EXACT[lc])+trail;
+  if(EN_UNITS[lc]!==undefined) return lead+adaptCase(core,EN_UNITS[lc])+trail;
+  let out=core;
+  for(const p of EN_PATTERNS){p[0].lastIndex=0;out=out.replace(p[0],p[1])}
+  if(!EN_RE) EN_RE=new RegExp('(?<![А-Яа-яЁёA-Za-z])('+EN_KEYS.join('|')+')(?![А-Яа-яЁёA-Za-z])','gi');
+  EN_RE.lastIndex=0;
+  out=out.replace(EN_RE,m0=>{const v=EN_LOWER[m0.toLowerCase()];return v===undefined?m0:adaptCase(m0,v)});
+  return lead+out+trail;
+}
+var i18nObserver=null,i18nNodes=new Set(),i18nAttrEls=new Set(),RU_DOC_TITLE=document.title;
+function i18nSkip(el){return !!(el&&el.closest&&el.closest('script,style,textarea,code,pre,[data-no-i18n]'))}
+function i18nText(node){
+  if(node.nodeType!==3||i18nSkip(node.parentNode)) return;
+  if(node.__sealed&&node.nodeValue===node.__tr) return;
+  if(uiLang!=='en'){if(node.__ru!==undefined&&node.nodeValue!==node.__ru){node.__tr=node.nodeValue;node.nodeValue=node.__ru}return}
+  const raw=node.nodeValue;
+  if(node.__tr!==undefined&&raw===node.__tr) return;
+  node.__ru=raw;
+  const out=trEn(raw);
+  if(out!==raw){node.__sealed=true;node.nodeValue=out;node.__tr=out}else delete node.__tr;
+  i18nNodes.add(node);
+}
+function i18nAttr(el,attr){
+  if(i18nSkip(el)) return;
+  const cur=el.getAttribute(attr);if(cur==null) return;
+  if(el.__trAttr&&el.__trAttr[attr]===cur) return;
+  if(el.__ruAttr&&el.__ruAttr[attr]!==undefined&&el.__trAttr&&el.__trAttr[attr]===cur){}
+  if(!el.__ruAttr||el.__ruAttr[attr]===undefined) (el.__ruAttr=el.__ruAttr||{})[attr]=cur;
+  const orig=el.__ruAttr[attr];
+  if(uiLang!=='en'){if(cur!==orig) el.setAttribute(attr,orig);return}
+  const out=trEn(orig);
+  if(out!==orig){el.setAttribute(attr,out);(el.__trAttr=el.__trAttr||{})[attr]=out}else if(el.__trAttr) delete el.__trAttr[attr];
+  i18nAttrEls.add(el);
+}
+var I18N_ATTRS=['title','aria-label','placeholder','alt'];
+function i18nElement(el){
+  if(i18nSkip(el)) return false;
+  for(const a of I18N_ATTRS) i18nAttr(el,a);
+  return true;
+}
+function i18nWalk(root){
+  if(!root) return;
+  if(root.nodeType===3){i18nText(root);return}
+  if(root.nodeType!==1&&root.nodeType!==9&&root.nodeType!==11) return;
+  if(root.nodeType===1){if(!i18nElement(root)) return}
+  const w=document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT,{acceptNode(n){if(n.nodeType===1&&(n.tagName==='SCRIPT'||n.tagName==='STYLE'||n.tagName==='TEXTAREA'||i18nSkip(n))) return NodeFilter.FILTER_REJECT;return NodeFilter.FILTER_ACCEPT}});
+  while(w.nextNode()){const n=w.currentNode;if(n.nodeType===3) i18nText(n);else i18nElement(n)}
+}
+function startI18nObserver(){
+  if(i18nObserver||!document.body||!window.MutationObserver) return;
+  i18nObserver=new MutationObserver(muts=>{
+    for(const m of muts){
+      if(m.type==='childList'){for(const n of m.addedNodes) i18nWalk(n)}
+      else if(m.type==='characterData') i18nText(m.target);
+      else if(m.type==='attributes') i18nAttr(m.target,m.attributeName);
+    }
+  });
+  i18nObserver.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:I18N_ATTRS});
+}
+function applyLang(){
+  document.documentElement.lang=uiLang;
+  const btn=$('langToggle');if(btn) btn.textContent=t('lang');
+  const s=$('whSearch');if(s) s.placeholder=t('search');
+  const hp=$('hotspotPanel');if(hp&&hp.querySelector('b')) hp.querySelector('b').textContent=t('hotspots');
+  [['data-i18n','textContent'],['data-i18n-title','title'],['data-i18n-placeholder','placeholder']].forEach(([a,p])=>{document.querySelectorAll('['+a+']').forEach(el=>{const k=el.getAttribute(a);const v=t(k);if(v&&v!==k) el[p]=v})});
+  if(uiLang==='en'){
+    i18nWalk(document.body);
+    document.title=trEn(RU_DOC_TITLE);
+  }else{
+    for(const n of i18nNodes){if(n.isConnected&&n.__ru!==undefined&&n.nodeValue!==n.__ru) n.nodeValue=n.__ru}
+    for(const el of i18nAttrEls){if(el.__ruAttr) for(const a of Object.keys(el.__ruAttr)){if(el.getAttribute(a)!==el.__ruAttr[a]) el.setAttribute(a,el.__ruAttr[a])}}
+    document.title=RU_DOC_TITLE;
+  }
+  startI18nObserver();
+  try{if($('themeBtn')) syncThemeBtn(document.documentElement.dataset.theme||'dark')}catch(e){}
+  localStorage.setItem('zames-lang',uiLang);
+}
 function toggleLang(){uiLang=uiLang==='ru'?'en':'ru';applyLang()}
 let watchedSystems=new Set();
 try{watchedSystems=new Set(JSON.parse(localStorage.getItem('zames-watch')||'[]'))}catch(e){watchedSystems=new Set()}
@@ -66,7 +1174,7 @@ function notifyWatchedFights(){
     const key=sid+':'+(+o.minutes||0);
     if(notifiedFights.has(key)) continue;
     notifiedFights.add(key);
-    try{new Notification('Новый бой: '+ (info(sid).name||sid),{body:(+o.pilots||0)+' пилотов · '+(+o.kills||0)+' потерь · '+isk(+o.isk||0)+' ISK'})}catch(e){}
+    try{new Notification(trEn('Новый бой: '+ (info(sid).name||sid)),{body:trEn((+o.pilots||0)+' пилотов · '+(+o.kills||0)+' потерь · '+isk(+o.isk||0)+' ISK')})}catch(e){}
   }
 }
 let kind='all',secSet=new Set(),darkExcluded=true;
@@ -89,7 +1197,8 @@ let showCamps=true;
 let showHeat=true,showLabels=true,showMinimap=true;
 try{showHeat=localStorage.getItem('zames-heat')!=='0';showLabels=localStorage.getItem('zames-labels')!=='0';showMinimap=localStorage.getItem('zames-minimap')!=='0'}catch(e){}
 let meta=null,helpQuery='',statsHours=6,feedLimit=12,newEventsCount=0,mapBounds={minX:0,maxX:1000,minY:0,maxY:1000},savedReportLoaded=false,savedReportKind=null;
-let routeTo=null,hoverCluster=null,statsData=null,statsKey='',statsBusy=false;
+let routeTo=null,hoverCluster=null,statsData=null,statsKey='',statsBusy=false,edenStatsRegion='',edenPinned=false,edenHideT=null;
+let hoverGang=null,savedReportShared=false,lastSharedReportId=null,savedReportManual=null,savedReportLive=false,savedReportUpdated=0,brLiveTimer=null;
 const CLUSTER_ZOOM=1.15;
 const THEME_NAMES={light:'светлая',dark:'тёмная',deep:'очень тёмная'};
 const HEAT_MIN=[15,30,60,180,360];
@@ -407,9 +1516,11 @@ function drawMinimap(w,h){
   }
   c.globalAlpha=1;
   const wx0=(0-view.x)/view.k,wy0=(0-view.y)/view.k,wx1=(w-view.x)/view.k,wy1=(h-view.y)/view.k;
-  const rx=(wx0-b.minX)/sx*mw,ry=(wy0-b.minY)/sy*mh,rw=Math.max(4,(wx1-wx0)/sx*mw),rh=Math.max(4,(wy1-wy0)/sy*mh);
+  let rx=(wx0-b.minX)/sx*mw,ry=(wy0-b.minY)/sy*mh,rw=Math.max(4,(wx1-wx0)/sx*mw),rh=Math.max(4,(wy1-wy0)/sy*mh);
+  const x0=Math.max(0,rx),y0=Math.max(0,ry),x1=Math.min(mw,rx+rw),y1=Math.min(mh,ry+rh);
+  if(x1>x0&&y1>y0){rx=x0;ry=y0;rw=x1-x0;rh=y1-y0;
   c.strokeStyle=C.accent||'#4cc3f0';c.lineWidth=1;c.strokeRect(rx,ry,rw,rh);
-  c.fillStyle=rgba(C.accent||'#4cc3f0',.12);c.fillRect(rx,ry,rw,rh);
+  c.fillStyle=rgba(C.accent||'#4cc3f0',.12);c.fillRect(rx,ry,rw,rh);}
 }
 function draw(){
   const w=cv.clientWidth,h=cv.clientHeight;if(!w||!h) return;
@@ -503,7 +1614,7 @@ function draw(){
       g.fillRect(-rr,-rr,rr*2,rr*2);g.strokeRect(-rr,-rr,rr*2,rr*2);
       g.globalAlpha=.35;g.lineWidth=1;g.strokeRect(-rr-4,-rr-4,(rr+4)*2,(rr+4)*2);
       g.restore();g.globalAlpha=1;
-      const label=(hot?'ГОРЯЧИЙ КЕМП · ':'КЕМП · ')+c.pilots;
+      const label=trEn((hot?'ГОРЯЧИЙ КЕМП · ':'КЕМП · ')+c.pilots);
       g.font='600 11px '+MONO;
       const tw=g.measureText(label).width,lx=x+rr+8,ly=y-4;
       const box=[lx-4,ly-12,lx+tw+4,ly+4];
@@ -657,7 +1768,7 @@ function draw(){
     g.strokeStyle=C.you;g.fillStyle=C.you;g.lineWidth=2;g.globalAlpha=.95;
     g.beginPath();g.arc(x,y,9,0,Math.PI*2);g.stroke();
     g.beginPath();g.arc(x,y,3.2,0,Math.PI*2);g.fill();
-    const label='ВЫ · '+(me.name||'пилот');
+    const label=trEn('ВЫ · '+(me.name||'пилот'));
     g.font='700 11px '+MONO;
     const tw=g.measureText(label).width,lx=x+13,ly=y-5;
     g.globalAlpha=.85;g.fillStyle=C.tipBg;g.fillRect(lx-4,ly-12,tw+8,16);
@@ -762,7 +1873,7 @@ async function loadStatus(force){
   if(!force&&statusData&&Date.now()-(statusData._at||0)<60000){renderStatus();return}
   statusBusy=true;
   try{
-    const r=await fetch('api/status',{cache:'no-store'});
+    const r=await fetch('/api/status',{cache:'no-store'});
     if(!r.ok) throw new Error('status '+r.status);
     const data=await r.json();
     statusData={...data,_at:Date.now()};
@@ -949,17 +2060,17 @@ function exportReportCsv(ev){
   const url=URL.createObjectURL(blob);
   const a=document.createElement('a');a.href=url;a.download=`battle-report-${+ev.system_id||0}.csv`;a.click();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
-  showToast('CSV сохранён');
+  showToast(trEn('CSV сохранён'));
 }
 function exportReportHtml(ev){
   if(!ev) return;
   const sid=+ev.system_id||0,s=info(sid);
-  const html=`<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>Battle report ${esc(s.name||sid)}</title><style>body{font-family:sans-serif;padding:20px}h1{margin:0 0 8px} .m{margin:8px 0;color:#555}</style></head><body><h1>${esc(s.name||sid)}</h1><p class="m">${esc(s.region||'')} · Battle report</p><p class="m">Пилоты: ${+ev.pilots||0} · Потери: ${+ev.kills||0} · Ущерб: ${isk(+ev.isk||0)} ISK · Длительность: ${durText(+ev.minutes||0)}</p><p class="m"><a href="${zkUrl(sid)}">zKillboard</a></p></body></html>`;
+  const html=`<!DOCTYPE html><html lang="${uiLang}"><head><meta charset="utf-8"><title>Battle report ${esc(s.name||sid)}</title><style>body{font-family:sans-serif;padding:20px}h1{margin:0 0 8px} .m{margin:8px 0;color:#555}</style></head><body><h1>${esc(s.name||sid)}</h1><p class="m">${esc(s.region||'')} · Battle report</p><p class="m">${trEn('Пилоты: ')}${+ev.pilots||0} · ${trEn('Потери: ')}${+ev.kills||0} · ${trEn('Ущерб: ')}${isk(+ev.isk||0)} ISK · ${trEn('Длительность: ')}${durText(+ev.minutes||0)}</p><p class="m"><a href="${zkUrl(sid)}">zKillboard</a></p></body></html>`;
   const blob=new Blob([html],{type:'text/html'});
   const url=URL.createObjectURL(blob);
   const a=document.createElement('a');a.href=url;a.download=`battle-report-${sid}.html`;a.click();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
-  showToast('HTML сохранён');
+  showToast(trEn('HTML сохранён'));
 }
 function exportReportImage(ev,mime){
   if(!ev) return;
@@ -987,7 +2098,7 @@ function exportReportImage(ev,mime){
   const sub=[s.region||'New Eden',s.sec!=null?secText(s.sec)+' sec':'',(ev.ended?new Date(+ev.ended*1000):new Date()).toISOString().slice(0,16).replace('T',' ')+' EVE'].filter(Boolean).join(' · ');
   g.fillText(fit(sub,W-pad*2),pad,146);
   const totalIsk=Math.max(0,+ev.isk||0),pilots=+ev.pilots||0,kills=+ev.kills||0;
-  const kpis=[['Ущерб',isk(totalIsk)+' ISK'],['Пилоты',String(pilots)],['Киллы',String(kills)],['Длительность',durText(+ev.minutes||0)]];
+  const kpis=[[trEn('Ущерб'),isk(totalIsk)+' ISK'],[trEn('Пилоты'),String(pilots)],[trEn('Киллы'),String(kills)],[trEn('Длительность'),durText(+ev.minutes||0)]];
   const kw=(W-pad*2-(kpis.length-1)*12)/kpis.length;
   kpis.forEach(([label,val],i)=>{
     const x=pad+i*(kw+12),y=176;
@@ -1004,10 +2115,10 @@ function exportReportImage(ev,mime){
       const col=sideCols[i%sideCols.length];
       g.fillStyle=panel2;g.fillRect(pad,y,W-pad*2,92);
       g.fillStyle=col;g.fillRect(pad,y,4,92);
-      g.fillStyle=fg;g.font=font(700,18);g.fillText(fit(side.name||'Без альянса',W-pad*2-180),pad+18,y+31);
+      g.fillStyle=fg;g.font=font(700,18);g.fillText(fit(side.name||trEn('Без альянса'),W-pad*2-180),pad+18,y+31);
       g.fillStyle=col;g.font=font(800,24,'ui-monospace, SFMono-Regular, monospace');g.textAlign='right';g.fillText(eff.toFixed(1)+'%',W-pad-16,y+33);g.textAlign='left';
       g.fillStyle=dim;g.font=font(500,15);
-      const meta=`Потери: ${+side.kills_lost||0} · ${isk(lost)} ISK   |   Уничтожено: ${isk(+side.isk_destroyed||0)} ISK   |   В бою: ${+side.ships_in_battle||0}`;
+      const meta=`${trEn('Потери: ')}${+side.kills_lost||0} · ${isk(lost)} ISK   |   ${trEn('Уничтожено: ')}${isk(+side.isk_destroyed||0)} ISK   |   ${trEn('В бою: ')}${+side.ships_in_battle||0}`;
       g.fillText(fit(meta,W-pad*2-36),pad+18,y+57);
       const bw=W-pad*2-36,bx=pad+18,by=y+68;
       g.fillStyle=line;g.fillRect(bx,by,bw,7);
@@ -1016,7 +2127,7 @@ function exportReportImage(ev,mime){
     });
   }else{
     g.fillStyle=panel2;g.fillRect(pad,y,W-pad*2,92);
-    g.fillStyle=dim;g.font=font(500,16);g.fillText('Стороны боя не определены — показаны общие данные.',pad+18,y+50);
+    g.fillStyle=dim;g.font=font(500,16);g.fillText(trEn('Стороны боя не определены — показаны общие данные.'),pad+18,y+50);
     y+=108;
   }
   y+=12;
@@ -1027,7 +2138,7 @@ function exportReportImage(ev,mime){
   const drawList=(x,title,rows)=>{
     g.fillStyle=fg;g.font=font(700,16);g.fillText(title,x,y);
     g.strokeStyle=line;g.beginPath();g.moveTo(x,y+9);g.lineTo(x+colW,y+9);g.stroke();
-    if(!rows.length){g.fillStyle=dim;g.font=font(500,14);g.fillText('нет данных',x,y+34);return}
+    if(!rows.length){g.fillStyle=dim;g.font=font(500,14);g.fillText(trEn('нет данных'),x,y+34);return}
     rows.forEach((row,i)=>{
       const ry=y+34+i*32;
       g.fillStyle=fg;g.font=font(600,14);g.fillText(fit(row.left,colW*0.58),x,ry);
@@ -1035,20 +2146,20 @@ function exportReportImage(ev,mime){
       g.strokeStyle=line;g.globalAlpha=.45;g.beginPath();g.moveTo(x,ry+12);g.lineTo(x+colW,ry+12);g.stroke();g.globalAlpha=1;
     });
   };
-  drawList(pad,'Самые дорогие потери',losses.map(k=>({left:`${k.pilot||'—'} · ${k.ship_name||'—'}`,right:`${isk(+k.isk||0)} ISK`})));
-  drawList(pad+colW+28,'Топ по урону',topDmg.map(p=>({left:`${p.name} · ${p.side||''}`,right:brNum(p.damage)})));
+  drawList(pad,trEn('Самые дорогие потери'),losses.map(k=>({left:`${k.pilot||'—'} · ${k.ship_name||'—'}`,right:`${isk(+k.isk||0)} ISK`})));
+  drawList(pad+colW+28,trEn('Топ по урону'),topDmg.map(p=>({left:`${p.name} · ${p.side||''}`,right:brNum(p.damage)})));
   const fy=H-54;
   g.strokeStyle=line;g.beginPath();g.moveTo(pad,fy-16);g.lineTo(W-pad,fy-16);g.stroke();
   g.fillStyle=dim;g.font=font(500,13,'ui-monospace, SFMono-Regular, monospace');
   g.fillText(`zkillboard.com/system/${sid}/`,pad,fy+4);
-  g.textAlign='right';g.fillText('Сформировано Zames · '+new Date().toISOString().slice(0,10),W-pad,fy+4);g.textAlign='left';
+  g.textAlign='right';g.fillText(trEn('Сформировано Zames')+' · '+new Date().toISOString().slice(0,10),W-pad,fy+4);g.textAlign='left';
   const ext=mime==='image/jpeg'?'jpg':'png';
   const name=`battle-report-${sid}.${ext}`;
   const save=(blob,url)=>{
     const a=document.createElement('a');a.href=url||URL.createObjectURL(blob);a.download=name;
     document.body.appendChild(a);a.click();a.remove();
     if(!url) setTimeout(()=>URL.revokeObjectURL(a.href),1000);
-    showToast((ext==='jpg'?'JPEG':'PNG')+' сохранён');
+    showToast((ext==='jpg'?'JPEG':'PNG')+' '+trEn('сохранён'));
   };
   if(cv.toBlob) cv.toBlob(blob=>{if(blob) save(blob);else{save(null,cv.toDataURL(mime,.92))}},mime,.92);
   else save(null,cv.toDataURL(mime,.92));
@@ -1065,7 +2176,18 @@ function battleReportUrl(id,kind){
 function openBattleReportTab(id,kind){
   const w=window.open(battleReportUrl(id,kind),'_blank');
   if(w) w.opener=null;
-  else showToast('Не удалось открыть battle report');
+  else showToast(trEn('Не удалось открыть battle report'));
+}
+async function createCustomReport(){
+  const title=prompt(trEn('Название отчёта?'))||'';
+  if(!title.trim()) return;
+  const notes=prompt(trEn('Заметки (необязательно):'))||'';
+  try{
+    const r=await fetch('/api/reports',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':(st.me&&st.me.csrf)||''},body:JSON.stringify({event:{title:title.trim(),notes:notes.trim()},kind:'c'})});
+    const d=await r.json();
+    if(d&&d.id){openBattleReportTab(d.id,'c');showToast('Отчёт создан');}
+    else showToast('Не удалось создать отчёт');
+  }catch(e){showToast('Ошибка создания отчёта')}
 }
 function findEventById(id,kind){
   id=+id||0;
@@ -1113,7 +2235,7 @@ function reportText(o,kind){
     }
   }
   lines.push(`zKillboard: ${zkUrl(o.system_id)}`);
-  return lines.join('\n');
+  return trEn(lines.join('\n'));
 }
 function rawRoute(trail){
   const ids=(trail||[]).map(x=>+x).filter(x=>Number.isFinite(x)&&x>0);
@@ -1151,7 +2273,7 @@ function loadPopupKills(id){
   if(killBusy.get(id)) return;
   if(!c) body.innerHTML='<span class="kill-empty">Загружаю последние киллы…</span>';
   killBusy.set(id,true);
-  fetch('api/system-kills?system='+encodeURIComponent(id),{cache:'no-store'})
+  fetch('/api/system-kills?system='+encodeURIComponent(id),{cache:'no-store'})
     .then(r=>{if(!r.ok) throw new Error('kills '+r.status);return r.json()})
     .then(d=>{
       const items=Array.isArray(d.items)?d.items:[];killCache.set(id,{at:Date.now(),items});
@@ -1179,7 +2301,8 @@ function battleReport(o){
     if(reportTab==='fleet'){
       sidesHtml=`<div class="br-battle">${sides.map((side,idx)=>{
         const su=side.ships_used||[],ut=Number.isFinite(side.used_total)?side.used_total:sum(su);
-        return `<div class="br-bside" data-side="${idx%4}">${sideHead(side,idx,`<span class="br-bside-num">в атаке: ${+su.reduce((a,t)=>a+(+t.n||0),0)||ut} ${plural(+su.reduce((a,t)=>a+(+t.n||0),0)||ut,'корабль','корабля','кораблей')}</span>`)}<div class="ship-title">${shipTitle('Флот в киллмейлах',su,ut)}</div><div class="ship-grid">${shipHtml(su)}</div></div>`;
+        const count=+su.reduce((a,t)=>a+(+t.n||0),0)||ut;
+        return `<div class="br-bside" data-side="${idx%4}"><div class="br-bside-head"><span class="br-bside-title"><span class="br-side-badge">${idx+1}</span>Сторона ${idx+1}</span><span class="br-bside-num">в атаке: ${count} ${plural(count,'корабль','корабля','кораблей')}</span></div>${brAllianceChips(side,idx)}<div class="ship-title">${shipTitle('Флот в киллмейлах',su,ut)}</div><div class="ship-grid">${shipHtml(su)}</div></div>`;
       }).join('')}</div>`;
     }else if(reportTab==='losses'){
       sidesHtml=`<div class="br-battle">${sides.map((side,idx)=>{
@@ -1246,6 +2369,11 @@ function brCharLink(name,id,cls){return zkEntity('character',id,name,cls||'br-pi
 function brCorpLink(name,id,cls){return zkEntity('corporation',id,name,cls||'br-link')}
 function brAllianceLink(name,id,cls){return zkEntity('alliance',id,name,cls||'br-link')}
 function brShipLink(name,id,cls){return zkEntity('ship',id,name,cls||'br-ship-link')}
+function brShipIcon(id,size){
+  const n=+id||0,s=+size||24;if(!n) return '';
+  const m=s>32?64:32;
+  return `<img class="ship-ico" src="https://images.evetech.net/types/${n}/icon?size=${m}" width="${s}" height="${s}" loading="lazy" decoding="async" alt="" referrerpolicy="no-referrer">`;
+}
 function brSideName(side){
   const list=((side&&side.alliances)||[]).filter(a=>+a.id);
   if(!list.length) return esc((side&&side.name)||'Без альянса');
@@ -1262,7 +2390,7 @@ function brKillRow(k){
   const fb=fbName?brCharLink(fbName,k.final_blow_id,'br-final-blow'):'<span class="br-final-blow">—</span>';
   const kill=+k.id?`<a class="br-killmail" href="https://zkillboard.com/kill/${+k.id}/" target="_blank" rel="noopener noreferrer">killmail</a>`:'';
   const role=k.role?'<span class="br-role">'+esc(k.role)+'</span>':'';
-  return `<div class="br-kill-row"><span class="br-kill-time">${esc(brClock(k.ts))}</span>${brCharLink(k.pilot,k.pilot_id)}<span class="br-kill-ship">${brShipLink(k.ship_name||'—',k.ship_id,'br-ship-name br-ship-link')}${role}</span><span class="br-kill-isk">${isk(k.isk)} ISK</span><span class="br-fb"><span class="br-fb-label">final blow</span>${fb}</span>${kill}</div>`;
+  return `<div class="br-kill-row"><span class="br-kill-time">${esc(brClock(k.ts))}</span>${brCharLink(k.pilot,k.pilot_id)}<span class="br-kill-ship">${brShipIcon(k.ship_id,22)}${brShipLink(k.ship_name||'—',k.ship_id,'br-ship-name br-ship-link')}${role}</span><span class="br-kill-isk">${isk(k.isk)} ISK</span><span class="br-fb"><span class="br-fb-label">final blow</span>${fb}</span>${kill}</div>`;
 }
 function brClock(ts){
   ts=+ts||0;if(!ts) return '—';
@@ -1293,10 +2421,26 @@ function brLogo(kind,id,size){
   const d=26,m=(+size||d)>32?64:32;
   return `<img class="br-logo" src="https://images.evetech.net/${kind}/${n}/logo?size=${m}" width="${+size||d}" height="${+size||d}" loading="lazy" decoding="async" alt="" referrerpolicy="no-referrer">`;
 }
+function brAllianceChips(side,idx,limit=3){
+  const list=((side&&side.alliances)||[]).filter(a=>+a.id);
+  if(!list.length) return '';
+  const shown=list.slice(0,limit),rest=list.slice(limit);
+  const chip=a=>`<a class="br-side-al" href="https://zkillboard.com/alliance/${+a.id}/" target="_blank" rel="noopener noreferrer" title="${esc(a.name||'Альянс '+a.id)}">${esc(a.name||('Альянс '+a.id))}</a>`;
+  const more=rest.length?`<button type="button" class="br-side-more" data-side="${idx}" aria-expanded="false">+${rest.length}</button>`:'';
+  return `<div class="br-side-alliances"><span class="br-side-label">Альянсы</span><div class="br-side-list">${shown.map(chip).join('')}${more}<span class="br-side-rest">${rest.map(chip).join('')}</span></div></div>`;
+}
+document.addEventListener('click',e=>{
+  const btn=e.target.closest('.br-side-more');
+  if(!btn) return;
+  const box=btn.closest('.br-bside');
+  if(!box) return;
+  const expanded=box.classList.toggle('is-expanded');
+  btn.setAttribute('aria-expanded',expanded?'true':'false');
+});
 function brLogoRow(alliances){
   const list=(alliances||[]).filter(a=>+a.id).slice(0,8);
   if(!list.length) return '';
-  return `<div class="br-logos">${list.map(a=>brLogoLink('alliances',a.id,28,a.name)).join('')}</div>`;
+  return `<div class="br-logos">${list.map(a=>brLogoLink('alliances',a.id,32,a.name)).join('')}</div>`;
 }
 function brKpi(o){
   const sides=brSides(o),sh=o.ships||{};
@@ -1336,9 +2480,9 @@ function brSummaryHtml(o){
     const used=Number.isFinite(side.used_total)?side.used_total:brShipTotal(side.ships_used);
     const corps=(side.corps||[]).filter(c=>+c.id).slice(0,16);
     const cc=side.corp_counts||{};
-    const corpsHtml=corps.length?corps.map(c=>`<div class="br-corp-row"><span class="br-corp-count">${+(cc[String(c.id)]||cc[c.id]||0)||0}</span>${brLogoLink('corporations',c.id,18,c.name)}${brCorpLink(c.name,c.id,'br-corp-row-name')}</div>`).join(''):'<div class="br-corp-empty">корпорации не указаны</div>';
+    const corpsHtml=corps.length?corps.map(c=>`<div class="br-corp-row"><span class="br-corp-count">${+(cc[String(c.id)]||cc[c.id]||0)||0}</span>${brLogoLink('corporations',c.id,20,c.name)}${brCorpLink(c.name,c.id,'br-corp-row-name')}</div>`).join(''):'<div class="br-corp-empty">корпорации не указаны</div>';
     const pilots=(side.pilots_lost||[]).slice(0,30);
-    const pilotsHtml=pilots.length?pilots.map(p=>`<div class="br-ship-row">${brLogoLink('corporations',p.corp_id,16,p.corp_name)}${brCharLink(p.name,p.id)}${p.ship_id?`<img class="ship-ico" src="https://images.evetech.net/types/${+p.ship_id}/icon?size=32" width="18" height="18" loading="lazy" decoding="async" alt="" referrerpolicy="no-referrer">`:''}${brShipLink(p.ship_name||'',p.ship_id,'br-ship-name')}</div>`).join(''):'<div class="ship-empty">нет данных</div>';
+    const pilotsHtml=pilots.length?pilots.map(p=>`<div class="br-ship-row">${brLogoLink('corporations',p.corp_id,20,p.corp_name)}${brCharLink(p.name,p.id)}${brShipIcon(p.ship_id,24)}${brShipLink(p.ship_name||'',p.ship_id,'br-ship-name')}</div>`).join(''):'<div class="ship-empty">нет данных</div>';
     return `<article class="br-team" data-side="${idx%4}">
       <header class="br-team-head">
         <span class="br-team-badge">${idx+1}</span>
@@ -1383,26 +2527,128 @@ function brComposeHtml(o){
     return `<div class="br-bside" data-side="${idx%4}"><div class="br-bside-head"><span class="br-bside-name"><span class="br-side-badge">${idx+1}</span>${brSideName(side)}</span><span class="br-bside-num">в атаке: ${ut} ${plural(ut,'корабль','корабля','кораблей')}</span></div>${brLogoRow(side.alliances)}<div class="ship-title">Флот в киллмейлах · ${ut}</div><div class="ship-grid">${shipHtml(su)}</div></div>`;
   }).join('')}</div>`;
 }
+function brKillCompact(k){
+  if(!k) return '<span class="br-dim">нет данных</span>';
+  const kill=+k.id?` <a class="br-killmail" href="https://zkillboard.com/kill/${+k.id}/" target="_blank" rel="noopener noreferrer">killmail</a>`:'';
+  return `<div class="br-moment-kill"><span class="br-kill-time">${esc(brClock(k.ts))}</span>${brCharLink(k.pilot,k.pilot_id)}<span class="br-kill-ship">${brShipIcon(k.ship_id,22)}${brShipLink(k.ship_name||'—',k.ship_id,'br-ship-name br-ship-link')}</span><span class="br-kill-isk">${isk(k.isk)} ISK</span>${kill}</div>`;
+}
+function brMiniBars(labels,values){
+  const mx=Math.max(1,...values);
+  return `<div class="br-mini-bars" role="img" aria-label="${esc(labels.join(', '))}">${values.map((v,i)=>`<span class="br-mini-col" title="${esc(labels[i])}: ${v}"><i data-h="${Math.max(3,Math.round(v/mx*100))}"></i></span>`).join('')}</div><div class="br-chart-axis" aria-hidden="true"><span>${esc(labels[0]||'')}</span><span>${esc(labels[labels.length-1]||'')}</span></div>`;
+}
+function brSumBarRow(label,value,width,extra){
+  return `<div class="br-line"><span class="br-line-main">${label}</span>${extra||''}<span class="br-bar" aria-hidden="true"><i data-w="${Math.max(0,Math.min(100,+width||0)).toFixed(1)}"></i></span><span class="br-line-num">${esc(value)}</span></div>`;
+}
 function buildSummaryTab(ev,sides,kl){
-  const sorted=kl.slice().sort((a,b)=>(+a.ts||0)-(+b.ts||0));
+  const o=ev||{},sh=o.ships||{},sorted=kl.slice().sort((a,b)=>(+a.ts||0)-(+b.ts||0));
+  const minutes=+o.minutes||(sorted.length>1?Math.max(1,Math.round((+sorted[sorted.length-1].ts-+sorted[0].ts)/60)):0);
+  const totalIsk=sides.length?sides.reduce((a,s)=>a+Math.max(0,+s.isk_lost||0),0):(+o.isk||0);
+  const shipsLost=Number.isFinite(sh.lost_total)?sh.lost_total:(sides.length?sides.reduce((a,s)=>a+Math.max(0,+s.kills_lost||0),0):Math.max(sorted.length,+o.kills||0));
+  const killCount=+o.kills||sorted.length;
+  const pilotSet=new Set();
+  for(const s of sides) for(const p of [...(s.pilots||[]),...(s.pilots_lost||[]),...(s.pilots_attacked||[])]) if(p&&(p.id||p.name)) pilotSet.add(String(p.id||p.name));
+  for(const k of kl){if(k.pilot) pilotSet.add('p:'+(k.pilot_id||k.pilot));if(k.final_blow) pilotSet.add('f:'+(k.final_blow_id||k.final_blow));}
+  const pilots=Math.max(+o.pilots||0,pilotSet.size);
+  let caps=0;
+  for(const s of sides) for(const list of [s.ships_used,s.ships_lost]) for(const t of list||[]) if(roleOf(t.name,t.role)==='Капиталы') caps+=+t.n||0;
+  if(!caps) for(const k of kl) if(roleOf(k.ship_name,k.ship_role||k.role)==='Капиталы') caps++;
+  const mins=Math.max(1,Math.round(minutes||1));
+  const rate=killCount/mins;
+  const kpis=[
+    ['Длительность',minutes?durText(minutes*60):'—'],
+    ['Киллы',String(killCount)],
+    ['Пилоты',String(pilots)],
+    ['Кораблей потеряно',String(shipsLost)],
+    ['Ущерб',isk(totalIsk)+' ISK'],
+    ['Стороны',String(sides.length)],
+    ['Капиталы',String(caps)],
+    ['Темп, килл/мин',rate.toFixed(1)]
+  ];
+  const kpiHtml=`<section class="br-card"><h4>Обзор боя</h4><div class="br-kpis">${kpis.map(([l,v])=>`<div class="br-kpi"><span>${esc(l)}</span><b>${esc(v)}</b></div>`).join('')}</div></section>`;
+  const byMin={};
+  for(const k of sorted){const m=brClock(k.ts).slice(0,5);byMin[m]=(byMin[m]||0)+1;}
+  const mKeys=Object.keys(byMin);
+  const peakKey=mKeys.slice().sort((a,b)=>byMin[b]-byMin[a])[0]||'';
+  const peakVal=peakKey?byMin[peakKey]:0;
+  let cum=0;const cumVals=sorted.map(k=>{cum+=+k.isk||0;return cum;});
+  const n=sorted.length,W=600,H=120,maxC=Math.max(1,...cumVals);
+  const xy=cumVals.map((v,i)=>`${n>1?Math.round(i/(n-1)*W):Math.round(W/2)},${Math.round(H-6-(v/maxC)*(H-12))}`);
+  const area=n?`${xy[0].split(',')[0]},${H} ${xy.join(' ')} ${xy[n-1].split(',')[0]},${H}`:`0,${H} ${W},${H}`;
+  const cumChart=`<section class="br-card br-chart"><h4>Накопленные потери ISK</h4>${n?`<div class="br-chart-meta"><span class="br-chart-max">макс: <b>${esc(isk(maxC))}</b> ISK</span><span class="br-legend"><span class="br-legend-item"><i class="br-legend-dot br-svg-line-0"></i>Потери ISK</span></span></div><svg class="br-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Накопленные потери ISK"><polygon class="br-svg-area" points="${area}"/><polyline class="br-svg-line br-svg-line-0" points="${xy.join(' ')}" fill="none" stroke-width="2" vector-effect="non-scaling-stroke"/>${[0,.25,.5,.75,1].map(t=>`<line x1="0" y1="${Math.round(H*t)}" x2="${W}" y2="${Math.round(H*t)}" class="br-svg-grid" vector-effect="non-scaling-stroke"/>`).join('')}</svg><div class="br-chart-axis" aria-hidden="true"><span>${esc(brClock(sorted[0].ts))}</span><span>${esc(brClock(sorted[n-1].ts))}</span></div>`:'<div class="br-empty">нет данных</div>'}</section>`;
+  const minChart=`<section class="br-card br-chart"><h4>Потери по минутам</h4>${mKeys.length?`${brMiniBars(mKeys,mKeys.map(m=>byMin[m]))}<div class="br-tl-foot"><span>Всего <b>${killCount}</b></span><span>Пик: <b>${peakVal}</b> в ${esc(peakKey||'—')}</span><span>Темп: <b>${rate.toFixed(1)}</b> килл/мин</span></div>`:'<div class="br-empty">нет данных</div>'}</section>`;
+  const byRole={};
+  for(const s of sides) for(const p of (s.pilots||[])){const r=roleOf(p.ship_name,p.role);byRole[r]=(byRole[r]||0)+(+p.damage||0);}
+  const roleRows=Object.entries(byRole).filter(([,v])=>v>0).sort((a,b)=>b[1]-a[1]).slice(0,7);
+  const roleMax=Math.max(1,...roleRows.map(r=>r[1]));
+  const roleChart=`<section class="br-card br-chart"><h4>Урон по ролям</h4>${roleRows.length?`<div class="br-list">${roleRows.map(([r,v])=>brSumBarRow(esc(r),brNum(v)+' ISK',v/roleMax*100)).join('')}</div>`:'<div class="br-empty">нет данных</div>'}</section>`;
+  const sideShares=sides.map((s,idx)=>({idx,side:s,lost:Math.max(0,+s.isk_lost||0),share:totalIsk>0?Math.max(0,+s.isk_lost||0)/totalIsk*100:0}));
+  const shareChart=`<section class="br-card br-chart"><h4>Доля ущерба сторон</h4>${sideShares.length?`<div class="br-list">${sideShares.map(x=>`<div class="br-line br-side-share" data-side="${x.idx%4}"><span class="br-line-main"><span class="br-side-badge">${x.idx+1}</span> ${brSideName(x.side)}</span><span class="br-bar" aria-hidden="true"><i data-w="${x.share.toFixed(1)}"></i></span><span class="br-line-num">${x.share.toFixed(1)}%</span></div>`).join('')}</div>`:'<div class="br-empty">нет данных</div>'}</section>`;
+  const charts=`<div class="br-summary-charts">${cumChart}${minChart}${shareChart}${roleChart}</div>`;
+  const sideCards=sides.map((side,idx)=>{
+    const lost=Math.max(0,+side.isk_lost||0),n=Math.max(0,+side.kills_lost||0),eff=brSideEff(sides,totalIsk,lost),inflicted=Math.max(0,totalIsk-lost);
+    const used=Number.isFinite(side.used_total)?side.used_total:brShipTotal(side.ships_used);
+    const share=totalIsk>0?lost/totalIsk*100:0;
+    const pset=new Set();
+    for(const p of [...(side.pilots||[]),...(side.pilots_lost||[]),...(side.pilots_attacked||[])]) if(p&&(p.id||p.name)) pset.add(String(p.id||p.name));
+    const corps=(side.corps||[]).filter(c=>+c.id).map(c=>({id:c.id,name:c.name,n:+(side.corp_counts||{})[String(c.id)]||+(side.corp_counts||{})[c.id]||0})).sort((a,b)=>b.n-a.n).slice(0,5);
+    const corpsHtml=corps.length?`<div class="br-side-sum-corps">${corps.map(c=>`<span class="br-side-sum-corp">${brLogoLink('corporations',c.id,18,c.name)}${brCorpLink(c.name,c.id,'br-side-sum-corp-name')}${c.n?`<b>×${c.n}</b>`:''}</span>`).join('')}</div>`:'';
+    return `<article class="br-side-sum" data-side="${idx%4}">
+      <header class="br-side-sum-head"><span class="br-team-badge">${idx+1}</span><div class="br-team-id"><span class="br-team-name">${brSideName(side)}</span>${side.estimated?'<span class="br-est">предположительно</span>':''}</div><span class="br-team-eff" title="ISK-эффективность">${eff.toFixed(1)}%</span></header>
+      ${brLogoRow(side.alliances)}
+      <div class="br-side-sum-grid">
+        <div><span>Пилоты</span><b>${pset.size||(side.pilots_lost||[]).length||0}</b></div>
+        <div><span>Кораблей в бою</span><b>${used}</b></div>
+        <div><span>Потеряно</span><b>${n}</b></div>
+        <div><span>Потеряно ISK</span><b>${isk(lost)}</b></div>
+        <div><span>Нанесено</span><b>${isk(inflicted)}</b></div>
+        <div><span>Доля ущерба</span><b>${share.toFixed(1)}%</b></div>
+      </div>
+      <div class="br-eff-bar" role="img" aria-label="ISK-эффективность стороны ${idx+1}: ${eff.toFixed(1)}%"><i data-w="${eff.toFixed(1)}"></i></div>
+      ${corpsHtml}
+    </article>`;
+  }).join('');
+  const sidesCard=`<section class="br-card"><h4>Стороны боя</h4>${sides.length?`<div class="br-side-sums">${sideCards}</div>`:'<div class="br-empty">нет данных</div>'}</section>`;
   const losses=sorted.slice().sort((a,b)=>(+b.isk||0)-(+a.isk||0)).slice(0,5);
-  const finalBlow=sorted.filter(k=>k.id).slice(-1)[0];
-  const topDamage=sides.flatMap(s=>(s.pilots||[]).map(p=>({id:p.id,name:p.name,damage:p.damage||0,side:s.name}))).sort((a,b)=>(b.damage||0)-(a.damage||0)).slice(0,5);
-  const fbHtml=finalBlow&&finalBlow.final_blow&&finalBlow.final_blow!=='—'?
-    `${brCharLink(finalBlow.final_blow,finalBlow.final_blow_id,'br-final-blow')} добил ${brCharLink(finalBlow.pilot,finalBlow.pilot_id,'br-fb-link')} на <b>${esc(finalBlow.ship_name||'—')}</b> · ${esc(brClock(finalBlow.ts))} EVE`:
-    '<span class="br-dim">нет данных</span>';
-  return `<div class="br-summary-tab"><section class="br-card"><h4>Самые дорогие потери</h4>${losses.length?`<div class="br-list">${losses.map(k=>`<div class="br-kill-row"><span class="br-kill-time">${esc(brClock(k.ts))}</span>${brCharLink(k.pilot,k.pilot_id)}<span class="br-kill-ship">${brShipLink(k.ship_name||'—',k.ship_id,'br-ship-name br-ship-link')}</span><span class="br-kill-isk">${isk(k.isk)} ISK</span>${+k.id?`<a class="br-killmail" href="https://zkillboard.com/kill/${+k.id}/" target="_blank" rel="noopener noreferrer">killmail</a>`:''}</div>`).join('')}</div>`:'<div class="br-empty">нет данных</div>'}</section>
-  <section class="br-card"><h4>Финальный удар (final blow)</h4><p class="br-fb-line">${fbHtml}</p></section>
-  <section class="br-card"><h4>Топ по урону</h4>${topDamage.length?`<div class="br-list">${topDamage.map(p=>`<div class="br-line"><span class="br-line-main">${brCharLink(p.name,p.id)}</span><span class="br-line-side">${esc(p.side||'')}</span><span class="br-bar" aria-hidden="true"><i data-w="${((+p.damage||0)/Math.max(1,...topDamage.map(x=>+x.damage||0))*100).toFixed(1)}"></i></span><span class="br-line-num">${brNum(p.damage||0)}</span></div>`).join('')}</div>`:'<div class="br-empty">нет данных</div>'}</section></div>`;
+  const first=sorted[0],last=sorted[sorted.length-1],cost=losses[0];
+  const fb=last&&last.final_blow&&last.final_blow!=='—'?last:null;
+  const moments=`<section class="br-card"><h4>Ключевые моменты</h4><div class="br-moments">
+    <div class="br-moment"><span class="br-moment-label">Первая потеря</span>${brKillCompact(first)}</div>
+    <div class="br-moment"><span class="br-moment-label">Самая дорогая потеря</span>${brKillCompact(cost)}</div>
+    <div class="br-moment"><span class="br-moment-label">Последняя потеря</span>${brKillCompact(last)}${fb?`<div class="br-moment-fb"><b>Финальный удар</b> ${brCharLink(fb.final_blow,fb.final_blow_id,'br-final-blow')} → ${brCharLink(fb.pilot,fb.pilot_id,'br-fb-link')} · ${esc(fb.ship_name||'—')}</div>`:''}</div>
+    <div class="br-moment"><span class="br-moment-label">Пик активности</span><div class="br-moment-kill"><span class="br-kill-time">${esc(peakKey||'—')}</span><span>${peakVal} ${plural(peakVal,'килл','килла','киллов')}</span></div></div>
+  </div></section>`;
+  const topDamage=sides.flatMap(s=>(s.pilots||[]).map(p=>({id:p.id,name:p.name,damage:p.damage||0,side:s.name}))).sort((a,b)=>(b.damage||0)-(a.damage||0)).slice(0,7);
+  const maxDmg=Math.max(1,...topDamage.map(x=>+x.damage||0));
+  const topDamageHtml=`<section class="br-card"><h4>Топ по урону</h4>${topDamage.length?`<div class="br-list">${topDamage.map(p=>brSumBarRow(brCharLink(p.name,p.id),brNum(p.damage||0),((+p.damage||0)/maxDmg*100),`<span class="br-line-side">${esc(p.side||'')}</span>`)).join('')}</div>`:'<div class="br-empty">нет данных</div>'}</section>`;
+  const lossMap=new Map();
+  for(const side of sides) for(const t of side.ships_lost||[]){const key=String(t.id||t.name||'?');const cur=lossMap.get(key)||{name:t.name||'—',id:t.id||0,n:0};cur.n+=+t.n||0;lossMap.set(key,cur)}
+  if(!lossMap.size) for(const k of kl){const key=String(k.ship_id||k.ship_name||'?');const cur=lossMap.get(key)||{name:k.ship_name||'—',id:k.ship_id||0,n:0};cur.n+=1;lossMap.set(key,cur)}
+  const topLosses=[...lossMap.values()].sort((a,b)=>b.n-a.n).slice(0,7);
+  const maxLoss=Math.max(1,...topLosses.map(x=>x.n));
+  const topLossHtml=`<section class="br-card"><h4>Топ потерь по кораблям</h4>${topLosses.length?`<div class="br-list">${topLosses.map(t=>`<div class="br-line"><span class="br-line-main br-cell-ship">${brShipIcon(t.id,22)}<span class="br-cell-ship-name">${esc(t.name)}</span></span><span class="br-bar" aria-hidden="true"><i data-w="${(t.n/maxLoss*100).toFixed(1)}"></i></span><span class="br-line-num">×${t.n}</span></div>`).join('')}</div>`:'<div class="br-empty">нет данных</div>'}</section>`;
+  const lossesHtml=`<section class="br-card"><h4>Самые дорогие потери</h4>${losses.length?`<div class="br-list">${losses.map(brKillCompact).join('')}</div>`:'<div class="br-empty">нет данных</div>'}</section>`;
+  const allySeen=new Set(),allyHtml=[];
+  for(const s of sides) for(const a of (s.alliances||[]).filter(a=>+a.id)){
+    if(allySeen.has(+a.id)) continue;allySeen.add(+a.id);
+    allyHtml.push(`<span class="br-side-sum-corp">${brLogoLink('alliances',a.id,18,a.name)}<a class="br-killmail" href="https://zkillboard.com/alliance/${+a.id}/" target="_blank" rel="noopener noreferrer">${esc(a.name||('Альянс '+a.id))}</a></span>`);
+  }
+  const corpSeen=new Set(),corpHtml=[];
+  for(const s of sides) for(const c of (s.corps||[]).filter(c=>+c.id)){
+    if(corpSeen.has(+c.id)) continue;corpSeen.add(+c.id);
+    const n=+(s.corp_counts||{})[String(c.id)]||0;
+    corpHtml.push(`<span class="br-side-sum-corp">${brLogoLink('corporations',c.id,18,c.name)}${brCorpLink(c.name,c.id,'br-side-sum-corp-name')}${n?`<b>×${n}</b>`:''}</span>`);
+  }
+  const diplo=`<section class="br-card"><h4>Альянсы и корпорации</h4>${allyHtml.length||corpHtml.length?`${allyHtml.length?`<div class="br-corp-label">Альянсы</div><div class="br-side-sum-corps">${allyHtml.slice(0,12).join('')}</div>`:''}${corpHtml.length?`<div class="br-corp-label">Топ корпораций</div><div class="br-side-sum-corps">${corpHtml.slice(0,10).join('')}</div>`:''}`:'<div class="br-empty">нет данных</div>'}</section>`;
+  return `<div class="br-summary-tab">${kpiHtml}${charts}${sidesCard}<div class="br-summary-grid">${moments}${topDamageHtml}${topLossHtml}${lossesHtml}${diplo}</div></div>`;
 }
 function buildDamageTab(sides){
   const rows=sides.flatMap(s=>(s.pilots||[]).map(p=>({side:s.name,id:p.id,name:p.name,ship_id:p.ship_id,ship:p.ship_name,damage:p.damage||0})));
   rows.sort((a,b)=>(b.damage||0)-(a.damage||0));
-  const byShip={};
-  for(const r of rows){const k=r.ship||'—';byShip[k]=(byShip[k]||0)+(+r.damage||0);}
+  const byShip={},shipIds={};
+  for(const r of rows){const k=r.ship||'—';byShip[k]=(byShip[k]||0)+(+r.damage||0);if(r.ship_id&&!shipIds[k]) shipIds[k]=r.ship_id;}
   const shipRows=Object.entries(byShip).sort((a,b)=>b[1]-a[1]); const dmgRows=rows.filter(r=>+r.damage>0),zeroRows=rows.filter(r=>!(+r.damage>0)); const dmgTable=list=>`<div class="br-table"><div class="br-trow br-trow--dmg br-trow-head" aria-hidden="true"><span>Пилот</span><span>Корабль</span><span class="br-cell-num">Урон</span><span>Сторона</span></div>${list.map(r=>`<div class="br-trow br-trow--dmg"><span class="br-cell-main">${brCharLink(r.name,r.id,'br-cell-link')}</span><span class="br-cell-sub">${brShipLink(r.ship||'—',r.ship_id,'br-cell-link')}</span><span class="br-cell-num">${brNum(r.damage)}</span><span class="br-cell-side">${esc(r.side||'—')}</span></div>`).join('')}</div>`;
   return `<div class="br-damage-tab"><section class="br-card"><h4>Пилоты по нанесённому урону <span class="br-count">${rows.length}</span></h4>${dmgRows.length?dmgTable(dmgRows):'<div class="br-empty">нет данных</div>'}${zeroRows.length?`<details class="br-fold"><summary>Пилоты без урона (${zeroRows.length})</summary>${dmgTable(zeroRows)}</details>`:''}</section>
-  <section class="br-card"><h4>Типы кораблей по урону</h4>${shipRows.length?`<div class="br-table"><div class="br-trow br-trow--ship br-trow-head" aria-hidden="true"><span>Корабль</span><span class="br-cell-num">Урон</span></div>${shipRows.map(([n,v])=>`<div class="br-trow br-trow--ship"><span class="br-cell-main">${esc(n)}</span><span class="br-cell-num">${brNum(v)}</span></div>`).join('')}</div>`:'<div class="br-empty">нет данных</div>'}</section></div>`;
+  <section class="br-card"><h4>Типы кораблей по урону</h4>${shipRows.length?`<div class="br-table"><div class="br-trow br-trow--ship br-trow-head" aria-hidden="true"><span>Корабль</span><span class="br-cell-num">Урон</span></div>${shipRows.map(([n,v])=>`<div class="br-trow br-trow--ship"><span class="br-cell-main br-cell-ship">${brShipIcon(shipIds[n],22)}<span class="br-cell-ship-name">${esc(n)}</span></span><span class="br-cell-num">${brNum(v)}</span></div>`).join('')}</div>`:'<div class="br-empty">нет данных</div>'}</section></div>`;
 }
 function roleOf(name,role){
   if(role) return role;
@@ -1411,15 +2657,15 @@ function roleOf(name,role){
   if(/interdictor|sabre|flycatcher|heretic|eris/.test(n)) return 'Интердикторы';
   if(/ewar|kitsune|griffin|mauler|blackbird|celebrity|arazu|lachesis/.test(n)) return 'EWAR';
   if(/booster|command|claymore|vulture|sleipnir|absolution/.test(n)) return 'Бустеры';
-  if(/capital|dread|carrier|titan|fax|rорqual/i.test(n)) return 'Капиталы';
+  if(/capital|dread|carrier|titan|fax|rorqual|supercarrier/i.test(n)) return 'Капиталы';
   if(/tackle|point|scram|interceptor|crow|malediction|claw|raptor/.test(n)) return 'Такл';
   return 'Прочее';
 }
 function buildCompTab(sides){
   if(!sides.length) return '<div class="br-empty">нет данных</div>'; return '<div class="br-battle">'+sides.map((s,idx)=>{
     const byRole={};
-    for(const sh of (s.ships_used||[])){const r=roleOf(sh.name,sh.role);byRole[r]=byRole[r]||{};byRole[r][sh.name]=(byRole[r][sh.name]||0)+(+sh.n||0);}
-    const groups=Object.entries(byRole).map(([r,sh])=>({role:r,ships:Object.entries(sh),n:Object.values(sh).reduce((a,b)=>a+b,0)})).sort((a,b)=>b.n-a.n); const total=groups.reduce((a,g)=>a+g.n,0); const rowsHtml=groups.map(g=>`<div class="br-comp-row"><span class="br-comp-role">${esc(g.role)} <b>${g.n}</b></span><span class="br-chips">${g.ships.map(([n,c])=>`<span class="br-chip"><span class="br-chip-name" title="${esc(n)}">${esc(n)}</span><b class="br-chip-n">×${c}</b></span>`).join('')}</span></div>`).join('');
+    for(const sh of (s.ships_used||[])){const r=roleOf(sh.name,sh.role);const g=byRole[r]||(byRole[r]={});const cur=g[sh.name]||(g[sh.name]={n:0,id:0});cur.n+=+sh.n||0;if(sh.id&&!cur.id) cur.id=sh.id;}
+    const groups=Object.entries(byRole).map(([r,sh])=>({role:r,ships:Object.entries(sh),n:Object.values(sh).reduce((a,b)=>a+b.n,0)})).sort((a,b)=>b.n-a.n); const total=groups.reduce((a,g)=>a+g.n,0); const rowsHtml=groups.map(g=>`<div class="br-comp-row"><span class="br-comp-role">${esc(g.role)} <b>${g.n}</b></span><span class="br-chips">${g.ships.map(([n,o])=>`<span class="br-chip">${brShipIcon(o.id,22)}<span class="br-chip-name" title="${esc(n)}">${esc(n)}</span><b class="br-chip-n">×${o.n}</b></span>`).join('')}</span></div>`).join('');
     return `<article class="br-bside" data-side="${idx%4}"><div class="br-bside-head"><span class="br-bside-name"><span class="br-side-badge">${idx+1}</span>${brSideName(s)}</span><span class="br-bside-num">${total} ${plural(total,'корабль','корабля','кораблей')}</span></div>${brLogoRow(s.alliances)}${rowsHtml||'<div class="br-empty">нет данных</div>'}</article>`;
   }).join('')+'</div>';
 }
@@ -1503,7 +2749,16 @@ function buildBriefingTab(ev,sides,kl){
   for(const sh of (enemy.ships_used||[])){const r=roleOf(sh.name,sh.role);byRole[r]=(byRole[r]||0)+sh.n;}
   const firstLosses=kl.slice(0,5);
   const firstRoles={};for(const k of firstLosses){const r=roleOf(k.ship_name,k.role);firstRoles[r]=(firstRoles[r]||0)+1;}
-  const fitLines=kl.filter(k=>k.items&&k.items.length).map(k=>{const mods=(k.items||[]).map(it=>it.name||(st.names&&st.names[it.type_id])||it.type_id);return {pilot:k.pilot,pilot_id:k.pilot_id,ship:k.ship_name,ship_id:k.ship_id,text:`[${k.ship_name}]\n${mods.join('\n')}`};});
+  const fitMap=new Map();
+  for(const k of kl){
+    if(!(k.items&&k.items.length)) continue;
+    const mods=(k.items||[]).map(it=>it.name||(st.names&&st.names[it.type_id])||it.type_id);
+    const text=`[${k.ship_name}]\n${mods.join('\n')}`;
+    const cur=fitMap.get(text);
+    if(cur) cur.count++;
+    else fitMap.set(text,{pilot:k.pilot,pilot_id:k.pilot_id,ship:k.ship_name,ship_id:k.ship_id,text,count:1});
+  }
+  const fitLines=[...fitMap.values()];
   const reinforce={};for(const k of kl){if(!reinforce[k.ship_name])reinforce[k.ship_name]=brClock(k.ts);}
   const conclusions=[];
   const topRole=Object.entries(firstRoles).sort((a,b)=>b[1]-a[1])[0];
@@ -1516,38 +2771,84 @@ function buildBriefingTab(ev,sides,kl){
   const fc=ev&&ev.forecast;
   const briefLines=[`Система: ${ev.name||ev.system_id}`,`Риск повторной встречи (оценка): ${risk}`,`Состав: ${Object.entries(byRole).map(([r,n])=>r+' '+n).join(', ')||'нет данных'}`,`Оружие: ${weapons.join(', ')||'нет данных'}`,`Первые потери: ${firstLosses.map(k=>k.pilot).join(', ')||'нет данных'}`,`Выводы: ${conclusions.join(' ')}`];
   if(fc&&Array.isArray(fc.factors)) briefLines.push(`Факторы (оценка): ${fc.factors.map(f=>f.label+': '+f.value).join('; ')}`);
-  window.__brBrief=briefLines.slice(0,8); const chipList=arr=>(arr||[]).map(t=>`<span class="br-chip"><span class="br-chip-name">${esc(t.name)}</span><b class="br-chip-n">×${+t.n||0}</b></span>`).join(''); const roleChips=Object.entries(byRole).sort((a,b)=>b[1]-a[1]).map(([r,n])=>`<span class="br-chip"><span class="br-chip-name">${esc(r)}</span><b class="br-chip-n">${n}</b></span>`).join(''); const kv=(l,v)=>`<div class="br-kv"><span class="br-kv-label">${esc(l)}</span><span class="br-kv-val">${v}</span></div>`;
+  window.__brBrief=briefLines.slice(0,8); const chipList=arr=>(arr||[]).map(t=>`<span class="br-chip">${brShipIcon(t.id,22)}<span class="br-chip-name">${esc(t.name)}</span><b class="br-chip-n">×${+t.n||0}</b></span>`).join(''); const roleChips=Object.entries(byRole).sort((a,b)=>b[1]-a[1]).map(([r,n])=>`<span class="br-chip"><span class="br-chip-name">${esc(r)}</span><b class="br-chip-n">${n}</b></span>`).join(''); const kv=(l,v)=>`<div class="br-kv"><span class="br-kv-label">${esc(l)}</span><span class="br-kv-val">${v}</span></div>`;
   return `<div class="br-briefing">
   <div class="br-brief-head"><p class="br-note-inline">В отчёт попали только те, кто есть в killmail; логистика и поддержка часто не видны.</p><button type="button" class="ghost-btn" data-br-copy-briefing="1">Скопировать брифинг</button></div>
   <section class="br-card"><h4>Состав противника</h4><div class="br-comp-row"><span class="br-comp-role">Роли</span><span class="br-chips">${roleChips||'<span class="br-dim">нет данных</span>'}</span></div><div class="br-comp-row"><span class="br-comp-role">Корабли</span><span class="br-chips">${chipList(enemy.ships_used)||'<span class="br-dim">нет данных</span>'}</span></div></section>
   <section class="br-card"><h4>Капиталы и интердикторы</h4><div class="br-comp-row"><span class="br-comp-role">Капиталы</span><span class="br-chips">${chipList(caps)||'<span class="br-dim">нет данных</span>'}</span></div><div class="br-comp-row"><span class="br-comp-role">Интердикторы</span><span class="br-chips">${chipList(dicts)||'<span class="br-dim">нет данных</span>'}</span></div></section>
   <section class="br-card"><h4>Порядок выбора целей</h4>${kv('Первые потери',firstLosses.map(k=>`<span class="br-kill-target">${brCharLink(k.pilot,k.pilot_id,'br-inline-link')} <small>${brShipLink(k.ship_name||'—',k.ship_id,'br-inline-link')}, ${esc(roleOf(k.ship_name,k.role))}</small></span>`).join(', ')||'<span class="br-dim">нет данных</span>')}${kv('Приоритетные роли',Object.entries(firstRoles).map(([r,n])=>`${esc(r)} <b>${n}</b>`).join(', ')||'<span class="br-dim">нет данных</span>')}${kv('Пилоты на killmail',firstLosses.map(k=>esc(+k.n_attackers||'нет данных')).join(', '))}</section>
-  <section class="br-card"><h4>Фиты потерянных кораблей</h4>${fitLines.map((f,i)=>`<details class="br-fit"${i===0?' open':''}><summary class="br-fit-head"><span class="br-fit-pilot">${brCharLink(f.pilot,f.pilot_id,'br-inline-link')}</span><span class="br-fit-ship">${brShipLink(f.ship||'—',f.ship_id,'br-inline-link')}</span></summary><pre class="br-eft">${esc(f.text)}</pre><button type="button" class="ghost-btn" data-br-copy-eft="${esc(f.text)}">Копировать EFT</button></details>`).join('')||'<div class="br-empty">нет данных</div>'}</section>
+  <section class="br-card"><h4>Фиты потерянных кораблей</h4>${fitLines.map((f,i)=>`<details class="br-fit"${i===0?' open':''}><summary class="br-fit-head"><span class="br-fit-ship">${brShipIcon(f.ship_id,22)}${brShipLink(f.ship||'—',f.ship_id,'br-inline-link')}</span><span class="br-fit-pilot">${brCharLink(f.pilot,f.pilot_id,'br-inline-link')}</span>${f.count>1?`<span class="br-fit-count">×${f.count}</span>`:''}</summary><pre class="br-eft">${esc(f.text)}</pre><button type="button" class="ghost-btn" data-br-copy-eft="${esc(f.text)}">Копировать EFT</button></details>`).join('')||'<div class="br-empty">нет данных</div>'}</section>
   <section class="br-card"><h4>Чем наносил урон</h4><div class="br-comp-row"><span class="br-comp-role">Оружие</span><span class="br-chips">${weapons.length?weapons.map(w=>`<span class="br-chip"><span class="br-chip-name">${esc(w)}</span></span>`).join(''):'<span class="br-dim">нет данных</span>'}</span></div><p class="br-note-inline">Тип урона: нет данных SDE.</p></section>
   <section class="br-card"><h4>Подкрепления</h4><div class="br-chips">${Object.entries(reinforce).map(([n,t])=>`<span class="br-chip"><span class="br-chip-name">${esc(n)}</span><b class="br-chip-n">${esc(t)}</b></span>`).join('')||'<span class="br-dim">нет данных</span>'}</div></section>
   <section class="br-card"><h4>Выводы</h4><ol class="br-conclusions">${conclusions.slice(0,3).map(c=>`<li>${esc(c)}</li>`).join('')}</ol></section>
   ${buildForecastHtml(ev)}
   </div>`;
 }
+function brReportRange(ev){
+  if(savedReportManual&&savedReportManual.start&&savedReportManual.end) return {start:savedReportManual.start,end:savedReportManual.end,title:savedReportManual.title||(ev&&ev.title)||'Battle report',notes:savedReportManual.notes||(ev&&ev.notes)||''};
+  const kl=(ev&&ev.kill_list||[]).map(k=>+k.ts||0).filter(Boolean);
+  if(kl.length){const a=Math.min(...kl)*1000,b=Math.max(...kl)*1000+60000;return {start:new Date(a).toISOString(),end:new Date(b).toISOString(),title:(ev&&ev.title)||'Battle report',notes:(ev&&ev.notes)||''}}
+  const t=Date.now();return {start:new Date(t-3600e3).toISOString(),end:new Date(t).toISOString(),title:(ev&&ev.title)||'Battle report',notes:(ev&&ev.notes)||''};
+}
+async function brUpdateReport(payload,statusEl,btn){
+  if(!savedReportId) throw new Error('Отчёт не сохранён');
+  if(btn) btn.disabled=true;
+  try{
+    const key=lastSharedReportId||savedReportId;
+    const r=await fetch('/api/reports/'+encodeURIComponent(key)+'/update',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':(st.me&&st.me.csrf)||''},body:JSON.stringify(payload)});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok||!d.report) throw new Error(d.error||('HTTP '+r.status));
+    const rep=d.report;
+    savedReportShared=!!d.shared;lastSharedReportId=rep.id||key;
+    savedReportManual=rep.manual||null;savedReportLive=!!rep.live;
+    savedReportUpdated=+rep.updated||+rep.created||0;savedReportKind=rep.kind||savedReportKind;
+    renderBattleReportPage(rep.event);
+    showToast('Отчёт обновлён');
+    return rep;
+  }catch(e){
+    const msg=(e&&e.message)?e.message:'ошибка';
+    if(statusEl) statusEl.textContent=msg;
+    showToast('Не удалось обновить отчёт: '+msg);
+    return null;
+  }finally{if(btn) btn.disabled=false}
+}
 function renderBattleReportPage(o){
   const stage=$('brStage');if(!stage) return;
   if(brReplayTimer){clearInterval(brReplayTimer);brReplayTimer=null;}
+  if(brLiveTimer){clearInterval(brLiveTimer);brLiveTimer=null;}
   if(o!==undefined) brPageEvent=o;
   const ev=brPageEvent;
-  if(!st.loaded){
+  if(!st.loaded&&!savedReportId){
     stage.innerHTML=`<div class="br-page br-page-empty"><h1>Загрузка Battle report</h1><p>Загружаю данные боя…</p></div>`;
     return;
   }
-  if(st.error){
-    stage.innerHTML=`<div class="br-page br-page-empty"><h1>Ошибка API</h1><p>Не удалось получить данные боя. Повторите запрос.</p><button type="button" class="ghost-btn" onclick="location.reload()">Повторить</button></div>`;
+  if(st.error&&!savedReportId){
+    stage.innerHTML=`<div class="br-page br-page-empty"><h1>Ошибка API</h1><p>Не удалось получить данные боя. Повторите запрос.</p><button type="button" class="ghost-btn" data-br-retry="1">Повторить</button></div>`;
+    const retry=stage.querySelector('[data-br-retry]');
+    if(retry) retry.addEventListener('click',()=>location.reload());
     return;
   }
   if(!ev){
     document.title='Battle report';
-    stage.innerHTML=`<div class="br-page br-page-empty"><h1>Battle report недоступен</h1><p>Событие уже покинуло ленту боёв. Откройте карту, чтобы увидеть актуальные бои.</p><a class="ghost-btn" href="/">← К карте</a></div>`;
+    const gone=savedReportId?'Отчёт не найден, ссылка отозвана или срок её действия истёк.':'Событие уже покинуло ленту боёв. Откройте карту, чтобы увидеть актуальные бои.';
+    stage.innerHTML=`<div class="br-page br-page-empty"><h1>Battle report недоступен</h1><p>${esc(gone)}</p><a class="ghost-btn" href="/">← К карте</a></div>`;
     return;
   }
-  const kind=brKind(),s=info(ev.system_id),sid=+ev.system_id||0;
+  const isCustom=ev.kind==='c'||(!ev.kills&&!ev.ships&&!ev.kill_list&&!ev.attackers);
+  if(isCustom){
+    const s=info(ev.system_id);
+    document.title=`Battle report — ${s.name||ev.system_id||'—'}`;
+    const fmt=v=>v?String(v).replace('T',' ').replace('Z','')+' ET':'—';
+    stage.innerHTML=`<div class="br-page"><header class="br-page-head"><div><p class="br-eyebrow">Свой battle report</p><h1>${esc(ev.title||'Battle report')}</h1></div><a class="ghost-btn" href="/">← На карту</a></header>
+      <section class="br-card"><div class="br-meta"><span>Система: <b>${esc(s.name||ev.system_id||'—')}</b></span><span>Начало: <b>${esc(fmt(ev.start))}</b></span><span>Конец: <b>${esc(fmt(ev.end))}</b></span></div>
+      ${ev.notes?`<p class="br-notes">${esc(ev.notes)}</p>`:''}
+      <p class="br-empty">Отчёт создан вручную. Киллмейлы для этого интервала не подгружались.</p></section>
+      <footer class="br-page-foot"><span>Создано: ${esc(ev.created?new Date(ev.created*1000).toISOString().slice(0,16).replace('T',' ')+' EVE':'—')}</span></footer></div>`;
+    return;
+  }
+  const kind=brKind(),baseInfo=info(ev.system_id),sid=+ev.system_id||0;
+  const canEdit=!!(savedReportId&&st.me&&st.me.logged_in&&st.me.full_access);
+  const s={...baseInfo,name:ev.name||baseInfo.name,sec:(ev.sec!=null?ev.sec:baseInfo.sec),region:ev.region||baseInfo.region};
   const sides=brSides(ev);
   const totalIsk=sides.reduce((a,x)=>a+Math.max(0,+x.isk_lost||0),0);
   const totalDestroyed=sides.reduce((a,x)=>a+Math.max(0,+x.isk_destroyed||0),0);
@@ -1566,30 +2867,32 @@ function renderBattleReportPage(o){
     const participants=+side.ships_in_battle||0;
     const corps=(side.corps||[]).filter(c=>+c.id).slice(0,12);
     const cc=side.corp_counts||{};
-    const corpsHtml=corps.length?corps.map(c=>`<div class="br-corp-row"><span class="br-corp-count">${+(cc[String(c.id)]||cc[c.id]||0)||0}</span>${brLogoLink('corporations',c.id,16,c.name)}${brCorpLink(c.name,c.id,'br-corp-row-name')}</div>`).join(''):'<div class="br-corp-empty">корпорации не указаны</div>';
+    const corpsHtml=corps.length?corps.map(c=>`<div class="br-corp-row"><span class="br-corp-count">${+(cc[String(c.id)]||cc[c.id]||0)||0}</span>${brLogoLink('corporations',c.id,20,c.name)}${brCorpLink(c.name,c.id,'br-corp-row-name')}</div>`).join(''):'<div class="br-corp-empty">корпорации не указаны</div>';
     // group pilots by id to merge ship + capsule
     const grouped=new Map();
     for(const p of (side.pilots||[])){
       if(!grouped.has(p.id)) grouped.set(p.id,{...p,ships:[]});
       const g=grouped.get(p.id);
-      if(p.ship_id) g.ships.push({id:p.ship_id,name:p.ship_name,lost:p.lost,isk:p.isk,kill_id:p.kill_id});
-      g.lost = g.lost || p.lost;
+      const shipList=Array.isArray(p.ships)&&p.ships.length?p.ships:(p.ship_id?[{id:p.ship_id,name:p.ship_name,lost:p.lost,isk:p.isk,kill_id:p.kill_id}]:[]);
+      for(const sh of shipList){
+        if(!sh||(!sh.id&&!sh.name)) continue;
+        const key=String(sh.id||sh.name);
+        if(!g.ships.some(x=>String(x.id||x.name)===key)) g.ships.push({id:sh.id,name:sh.name,lost:!!sh.lost,isk:sh.isk,kill_id:sh.kill_id});
+      }
+      g.lost = g.lost || !!p.lost || shipList.some(sh=>sh&&sh.lost);
     }
-    const pilots=[...grouped.values()].sort((a,b)=>(b.lost?1:0)-(a.lost?1:0)).slice(0,100);
+    const pilots=[...grouped.values()].sort((a,b)=>(b.lost?1:0)-(a.lost?1:0));
     const renderPilot=p=>{
-      const shipHtml=p.ships.map(sh=>`<span class="br-pilot-ship"><img class="ship-ico" src="https://images.evetech.net/types/${+sh.id}/icon?size=32" width="18" height="18" loading="lazy" decoding="async" alt="" referrerpolicy="no-referrer">${brShipLink((sh.name||'')+(sh.id===670?' (капсула)':''),sh.id,'br-pilot-ship-name br-ship-link')}</span>`).join('');
+      const shipHtml=p.ships.map(sh=>`<span class="br-pilot-ship${sh.lost?' is-lost':''}">${brShipIcon(sh.id,28)}${brShipLink((sh.name||'')+(sh.id===670?' (капсула)':''),sh.id,'br-pilot-ship-name br-ship-link')}</span>`).join('');
       const lostMark=p.lost?'<span class="br-lost-mark">потерян</span>':'';
       const costHtml=p.lost&&p.ships.some(s=>s.isk)?`<span class="br-pilot-cost">${isk(p.ships.reduce((a,s)=>a+(+s.isk||0),0))} ISK</span>`:'';
       const killId=p.lost&&p.ships.find(s=>s.kill_id)?p.ships.find(s=>s.kill_id).kill_id:0;
       const killLink=killId?`<a class="br-killmail" href="https://zkillboard.com/kill/${+killId}/" target="_blank" rel="noopener noreferrer" title="Открыть килл на zKillboard">killmail</a>`:'';
-      return `<div class="br-pilot-row${p.lost?' is-lost':''}">${brLogoLink('corporations',p.corp_id,16,p.corp_name)}${brCharLink(p.name,p.id)}${shipHtml}${costHtml}${lostMark}${killLink}</div>`;
+      return `<div class="br-pilot-row${p.lost?' is-lost':''}">${brLogoLink('corporations',p.corp_id,20,p.corp_name)}${brCharLink(p.name,p.id)}${shipHtml}${costHtml}${lostMark}${killLink}</div>`;
     };
     let pilotsHtml='';
-    if(pilots.length){
-      const first=pilots.slice(0,20).map(renderPilot).join('');
-      const rest=pilots.slice(20);
-      pilotsHtml=first+(rest.length?`<details class="br-pilot-more"><summary>Показать ещё ${rest.length}</summary>${rest.map(renderPilot).join('')}</details>`:'');
-    } else pilotsHtml='<div class="ship-empty">нет данных</div>';
+    if(pilots.length) pilotsHtml=pilots.map(renderPilot).join('');
+    else pilotsHtml='<div class="ship-empty">нет данных</div>';
     return `<article class="br-team" data-side="${idx%4}">
       <header class="br-team-head"><span class="br-team-badge">${idx+1}</span><div class="br-team-id"><span class="br-team-name">${brSideName(side)}</span>${side.estimated?'<span class="br-est" title="Стороны определены эвристически по совместным атакам">предположительно</span>':''}</div><span class="br-team-eff">${eff===null?'—':eff.toFixed(1)+'%'}</span></header>
       ${brLogoRow(side.alliances)}
@@ -1608,11 +2911,20 @@ function renderBattleReportPage(o){
   const cadenceHtml=(kills>=5 && minutes>=1)?`<div class="br-timeline"><div class="br-tl-head"><span class="br-tl-title">Каденция киллов во времени</span><span class="br-tl-range">${esc(brClock(ser.start))} – ${esc(brClock(ser.end))} · ${esc(brDur(ser.end-ser.start))}</span></div><div class="br-tl-chart" role="img" aria-label="Киллы по времени">${ser.counts.map((v,i)=>`<div class="br-tl-col${v?' has':''}" title="${esc(brClock(ser.start+i*ser.bucket))} · ${v}"><i data-h="${Math.max(3,Math.round(v/Math.max(1,...ser.counts)*100))}"></i></div>`).join('')}</div><div class="br-tl-foot"><span>Всего <b>${ser.counts.reduce((a,b)=>a+b,0)}</b></span><span>Пик: <b>${Math.max(...ser.counts)}</b></span><span>Темп: <b>${(ser.counts.reduce((a,b)=>a+b,0)/Math.max(1,(ser.end-ser.start)/60)).toFixed(1)}</b> килл/мин</span></div></div>`:'';
   stage.innerHTML=`<div class="br-page">
     <header class="br-page-head">
-      <div class="br-page-title"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><h1>${esc(s.name||sid)}</h1><span class="br-page-region">${esc(s.region||'')}</span>${cardKindTag(ev,kind,!!ev.ended)}</div>
-      <div class="br-page-actions"><a class="zk-link" href="${zkUrl(sid)}" target="_blank" rel="noopener noreferrer">zKillboard ↗</a><button type="button" class="ghost-btn" data-br-copy-link="1">${t('copyLink')}</button><button type="button" class="ghost-btn" data-br-save-link="1">Сохранить ссылку</button><div class="br-export-menu"><button type="button" class="ghost-btn" data-br-export-toggle="1">Экспорт ▾</button><div class="br-export-list" hidden><button type="button" class="ghost-btn" data-br-export-png="1">PNG</button><button type="button" class="ghost-btn" data-br-export-jpeg="1">JPEG</button><button type="button" class="ghost-btn" data-br-print="1">Печать</button><button type="button" class="ghost-btn" data-br-export-html="1">HTML</button><button type="button" class="ghost-btn" data-br-export-csv="1">CSV</button><button type="button" class="ghost-btn" data-export="json" data-export-kind="${kind}" data-export-id="${sid}">JSON</button></div></div><a class="ghost-btn" href="/">К карте</a></div>
+      <div class="br-page-title"><span class="sec ${secClass(s.sec)}">${secText(s.sec)}</span><h1>${esc(s.name||sid)}</h1><span class="br-page-region">${esc(s.region||'')}</span>${cardKindTag(ev,kind,!!ev.ended)}${savedReportLive?'<span class="br-live">обновляется</span>':''}</div>
+      <div class="br-page-actions"><a class="zk-link" href="${zkUrl(sid)}" target="_blank" rel="noopener noreferrer">zKillboard ↗</a><button type="button" class="ghost-btn" data-br-copy-link="1">${t('copyLink')}</button>${(st.me&&st.me.logged_in&&st.me.full_access)?`${canEdit?`<button type="button" class="ghost-btn" data-br-edit-time="1">Изменить время</button><button type="button" class="ghost-btn" data-br-refresh="1">Обновить</button>`:''}<button type="button" class="ghost-btn" data-br-save-link="1">Сохранить ссылку</button><button type="button" class="ghost-btn" data-br-share="1">Поделиться</button><button type="button" class="ghost-btn" data-br-revoke="1"${savedReportShared?'':' hidden'}>Отозвать ссылку</button>`:''}<div class="br-export-menu"><button type="button" class="ghost-btn" data-br-export-toggle="1">Экспорт ▾</button><div class="br-export-list" hidden><button type="button" class="ghost-btn" data-br-export-png="1">PNG</button><button type="button" class="ghost-btn" data-br-export-jpeg="1">JPEG</button><button type="button" class="ghost-btn" data-br-print="1">Печать</button><button type="button" class="ghost-btn" data-br-export-html="1">HTML</button><button type="button" class="ghost-btn" data-br-export-csv="1">CSV</button><button type="button" class="ghost-btn" data-export="json" data-export-kind="${kind}" data-export-id="${sid}">JSON</button></div></div><a class="ghost-btn" href="/">К карте</a></div>
     </header>
     <p class="br-page-sub">${esc(s.region||'New Eden')} · ${esc(s.name||sid)} · ${dateStr} · длительность ${durText(minutes*60)}</p>
     <div class="br-summary-line">${summary}</div>
+    ${(ev.title&&ev.title!=='Battle report')||ev.notes?`<div class="br-report-note">${ev.title&&ev.title!=='Battle report'?`<b>${esc(ev.title)}</b>`:''}${ev.notes?`<span>${esc(ev.notes)}</span>`:''}</div>`:''}
+    ${canEdit?`<div class="br-edit-panel" id="brEditPanel" hidden>
+      <div class="br-edit-row"><label for="brEditStart">Начало (UTC)</label><input type="datetime-local" id="brEditStart"></div>
+      <div class="br-edit-row"><label for="brEditEnd">Конец (UTC)</label><input type="datetime-local" id="brEditEnd"></div>
+      <div class="br-edit-row"><label for="brEditTitle">Название</label><input type="text" id="brEditTitle" maxlength="120"></div>
+      <div class="br-edit-row"><label for="brEditNotes">Заметки</label><input type="text" id="brEditNotes" maxlength="300"></div>
+      <p class="br-note-inline">Если конец в будущем, отчёт обновляется автоматически.</p>
+      <div class="br-edit-actions"><button type="button" class="ghost-btn" data-br-edit-save="1">Сохранить</button><button type="button" class="ghost-btn" data-br-edit-cancel="1">Отмена</button><span class="br-note-inline" id="brEditStatus"></span></div>
+    </div>`:''}
     <div class="br-eff-bar br-eff-overall" role="img" aria-label="Эффективность сторон">${effBar}</div>
     <nav class="br-tabs" role="tablist">${['participants','summary','timeline','damage','composition','charts','briefing'].map(t=>`<button type="button" class="br-tab" role="tab" aria-selected="false" data-br-tab="${t}">${({participants:'Участники',summary:'Сводка',timeline:'Хронология',damage:'Урон',composition:'Состав',charts:'Графики',briefing:'Брифинг FC'})[t]}</button>`).join('')}</nav>
     <div class="br-page-body">
@@ -1661,6 +2973,10 @@ function renderBattleReportPage(o){
   if(copyBtn) copyBtn.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(location.href);showToast('Ссылка скопирована')}catch(e){showToast('Не удалось скопировать')}});
   const saveLinkBtn=stage.querySelector('[data-br-save-link]');
   if(saveLinkBtn) saveLinkBtn.addEventListener('click',()=>saveReportLink(ev,kind,saveLinkBtn));
+  const shareBtn=stage.querySelector('[data-br-share]');
+  if(shareBtn) shareBtn.addEventListener('click',()=>shareReportLink(ev,kind,shareBtn));
+  const revokeBtn=stage.querySelector('[data-br-revoke]');
+  if(revokeBtn) revokeBtn.addEventListener('click',()=>revokeReportLink(revokeBtn));
   const printBtn=stage.querySelector('[data-br-print]');
   if(printBtn) printBtn.addEventListener('click',()=>window.print());
   const htmlBtn=stage.querySelector('[data-br-export-html]');
@@ -1676,6 +2992,51 @@ function renderBattleReportPage(o){
   if(toggle&&list) toggle.addEventListener('click',()=>{list.hidden=!list.hidden;});
   stage.querySelectorAll('[data-h]').forEach(el=>{el.style.height=el.dataset.h+'%'});
   stage.querySelectorAll('[data-w]').forEach(el=>{el.style.width=el.dataset.w+'%'});
+  const editPanel=stage.querySelector('#brEditPanel');
+  const fillEdit=()=>{
+    if(!editPanel) return;
+    const rg=brReportRange(ev);
+    const stIn=stage.querySelector('#brEditStart'),enIn=stage.querySelector('#brEditEnd');
+    const tiIn=stage.querySelector('#brEditTitle'),noIn=stage.querySelector('#brEditNotes');
+    if(stIn) stIn.value=reportUtcInputValue(new Date(rg.start).getTime());
+    if(enIn) enIn.value=reportUtcInputValue(new Date(rg.end).getTime());
+    if(tiIn) tiIn.value=rg.title||'';
+    if(noIn) noIn.value=rg.notes||'';
+  };
+  const editBtn=stage.querySelector('[data-br-edit-time]');
+  if(editBtn&&editPanel) editBtn.addEventListener('click',()=>{fillEdit();editPanel.hidden=!editPanel.hidden;if(!editPanel.hidden){const f=stage.querySelector('#brEditStart');if(f) f.focus()}});
+  const editCancel=stage.querySelector('[data-br-edit-cancel]');
+  if(editCancel&&editPanel) editCancel.addEventListener('click',()=>{editPanel.hidden=true});
+  const editSave=stage.querySelector('[data-br-edit-save]');
+  if(editSave) editSave.addEventListener('click',async()=>{
+    const stIn=stage.querySelector('#brEditStart'),enIn=stage.querySelector('#brEditEnd');
+    const tiIn=stage.querySelector('#brEditTitle'),noIn=stage.querySelector('#brEditNotes');
+    const statusEl=stage.querySelector('#brEditStatus');
+    const start=reportTimeToUtcIso(stIn&&stIn.value),end=reportTimeToUtcIso(enIn&&enIn.value);
+    if(!start||!end){if(statusEl) statusEl.textContent='Неверный формат времени';return}
+    await brUpdateReport({start,end,title:(tiIn&&tiIn.value||'').trim(),notes:(noIn&&noIn.value||'').trim(),refresh:true},statusEl,editSave);
+  });
+  const refreshBtn=stage.querySelector('[data-br-refresh]');
+  if(refreshBtn) refreshBtn.addEventListener('click',async()=>{
+    const rg=brReportRange(ev);
+    await brUpdateReport({start:rg.start,end:rg.end,title:rg.title||'',notes:rg.notes||'',refresh:true},null,refreshBtn);
+  });
+  if(savedReportId&&savedReportLive){
+    brLiveTimer=setInterval(async()=>{
+      if(!savedReportId||!brMode) return;
+      try{
+        const r=await fetch('/api/reports/'+encodeURIComponent(savedReportId),{cache:'no-store'});
+        if(!r.ok) return;
+        const d=await r.json(),rep=d.report||{},ev2=rep.event;
+        const up=+rep.updated||+rep.created||0;
+        if(!ev2||up<=savedReportUpdated) return;
+        savedReportUpdated=up;savedReportLive=!!(rep.live||d.live);
+        if(rep.manual) savedReportManual=rep.manual;
+        brPageEvent=ev2;
+        renderBattleReportPage(ev2);
+      }catch(e){}
+    },15000);
+  }
   document.title=`Battle report — ${s.name||sid}`;
 }
 async function saveReportLink(ev,kind,btn){
@@ -1695,16 +3056,70 @@ async function saveReportLink(ev,kind,btn){
     if(btn){btn.textContent='Сохранить ссылку';btn.disabled=false}
   }
 }
+async function shareReportLink(ev,kind,btn){
+  if(!(st.me&&st.me.logged_in&&st.me.full_access)){showToast('Нужен полный доступ');return}
+  const csrf=(st.me&&st.me.csrf)||'';
+  if(btn){btn.disabled=true;btn.textContent='Готовлю ссылку…'}
+  try{
+    let id=savedReportId;
+    if(!id){
+      if(!ev) throw new Error('нет данных');
+      const r=await fetch('/api/reports',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({event:ev,kind:kind||'f'})});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok||!d.id) throw new Error(d.error||('HTTP '+r.status));
+      id=d.id;
+    }
+    const shareReq=rid=>fetch('/api/reports/'+encodeURIComponent(rid)+'/share',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({shared:true})});
+    let rs=await shareReq(id);
+    if(!rs.ok&&ev){
+      const rc=await fetch('/api/reports',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({event:ev,kind:kind||'f'})});
+      const dc=await rc.json().catch(()=>({}));
+      if(rc.ok&&dc.id){id=dc.id;rs=await shareReq(id);}
+    }
+    const ds=await rs.json().catch(()=>({}));
+    if(!rs.ok||!ds.url) throw new Error(ds.error||('HTTP '+rs.status));
+    const url=new URL(ds.url,location.origin).href;
+    try{await navigator.clipboard.writeText(url)}catch(e){}
+    savedReportShared=true;lastSharedReportId=id;
+    const rv=document.querySelector('#brStage [data-br-revoke]');if(rv) rv.hidden=false;
+    showToast('Публичная ссылка скопирована');
+    if(btn){btn.textContent='Ссылка скопирована';setTimeout(()=>{btn.textContent='Поделиться';btn.disabled=false},1800)}
+  }catch(e){
+    showToast('Не удалось поделиться: '+(e.message||'ошибка'));
+    if(btn){btn.textContent='Поделиться';btn.disabled=false}
+  }
+}
+async function revokeReportLink(btn){
+  if(!(st.me&&st.me.logged_in&&st.me.full_access)){showToast('Нужен полный доступ');return}
+  const id=lastSharedReportId||savedReportId;
+  if(!id){showToast('Сначала откройте сохранённый отчёт');return}
+  const csrf=(st.me&&st.me.csrf)||'';
+  if(btn){btn.disabled=true;btn.textContent='Отзываю…'}
+  try{
+    const r=await fetch('/api/reports/'+encodeURIComponent(id)+'/share',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({shared:false})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
+    savedReportShared=false;lastSharedReportId=null;
+    showToast('Публичная ссылка отозвана');
+    if(btn){btn.hidden=true;btn.disabled=false;btn.textContent='Отозвать ссылку'}
+  }catch(e){
+    showToast('Не удалось отозвать ссылку: '+(e.message||'ошибка'));
+    if(btn){btn.disabled=false;btn.textContent='Отозвать ссылку'}
+  }
+}
 async function loadSavedReport(){
   if(!savedReportId||savedReportLoaded) return;
-  if(!(st.me&&st.me.logged_in&&st.me.full_access)) return;
   savedReportLoaded=true;
   try{
     const r=await fetch('/api/reports/'+encodeURIComponent(savedReportId),{cache:'no-store'});
     if(!r.ok) throw new Error('report '+r.status);
     const d=await r.json(),rep=d.report||{};
     savedReportKind=rep.kind||null;
-    if(rep.event) renderBattleReportPage(rep.event);else renderBattleReportPage(null);
+    savedReportShared=!!d.shared;lastSharedReportId=savedReportId;
+    savedReportManual=(rep.manual&&typeof rep.manual==='object')?rep.manual:null;
+    savedReportLive=!!(rep.live||d.live);
+    savedReportUpdated=+rep.updated||+rep.created||0;
+    if(rep.event){rep.event.created=rep.created;renderBattleReportPage(rep.event)}else renderBattleReportPage(null);
   }catch(e){
     renderBattleReportPage(null);
   }
@@ -1933,7 +3348,14 @@ function tickerItemHtml(it){
 function renderTicker(){
   const all=tickerBase.concat(tickerNews);
   if(!all.length) return;
-  let items=all.filter(it=>tickerCats[tickerCatOf(it)]!==false);
+  const seen=new Set();
+  const uniq=all.filter(it=>{
+    const k=String(it.key||'')+'|'+String(it.text||'')+'|'+String(it.href||'');
+    if(seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  let items=uniq.filter(it=>tickerCats[tickerCatOf(it)]!==false);
   if(!items.length) items=[{key:'Строка',text:'данные появятся после получения полного доступа'}];
   const html=items.map(tickerItemHtml).join('');
   if(html===tickerKey) return;
@@ -1949,7 +3371,7 @@ async function loadNews(){
   newsBusy=true;
   const cat=newsCat;
   try{
-    const r=await fetch('api/news?category='+encodeURIComponent(cat));
+    const r=await fetch('/api/news?category='+encodeURIComponent(cat));
     if(!r.ok) throw new Error('news '+r.status);
     const d=await r.json(),items=Array.isArray(d.items)?d.items:[];
     const label=NEWS_CATS[cat]||'EVE News';
@@ -2015,7 +3437,7 @@ function panel(){
   if(scopeEl){scopeEl.textContent=scopeShort;scopeEl.title=scope}
   $('statFightsLabel').title=`Крупные бои ${scope}`;
   $('statGangsLabel').title=`Ганги ${scope}`;
-  $('statCampsLabel').title=`Кемпы: 2+ общих атакующих и 2+ килла за 10 минут ${scope}`;
+  $('statCampsLabel').title=trEn('Кемпы: 2+ общих атакующих и 2+ килла за 10 минут')+' '+trEn(scope);
   $('statKillsLabel').title=`Потери за ${per} ${scope}`;
   const chunks=[];let hotText='',gangText='',campText='';
   if(kind!=='gang'){
@@ -2171,18 +3593,18 @@ function panel(){
     if(el) el.focus({preventScroll:true});
   }
   list.scrollTop=scrollTop;
-  syncLayerToggles();syncToMap();loadStats(false);
+  syncLayerToggles();syncToMap();renderEdenSummary();loadStats(false);
   if(mapPopId!=null) renderMapPop();
 }
 function updateLegend(){
   const me=st.me||{};
   const you=me.logged_in&&me.system_id&&sys.has(+me.system_id)&&(!wormholeMode||isWormholeRegion(info(me.system_id).region||''));
-  const lgYou=$('lgYou');if(lgYou) lgYou.hidden=!you;
-  const gang=$('lgGangRow'),camp=$('lgCampRow');
-  if(gang) gang.hidden=wormholeMode;
-  if(camp) camp.hidden=wormholeMode;
-  const note=$('legendNote');
-  if(note) note.textContent=wormholeMode?'Режим червоточин: показаны только бои в червоточинах. Ганги и кемпы скрыты.':'Кольцо — активный бой, линия — путь ганга, квадрат — кемп. Пятно — потери за выбранный период.';
+  document.querySelectorAll('[data-lg-you]').forEach(el=>{el.hidden=!you});
+  const main=$('legendMain'),wh=$('legendWh'),scopeMain=$('legendScopeMain'),scopeWh=$('legendScopeWh');
+  if(main) main.hidden=wormholeMode;
+  if(wh) wh.hidden=!wormholeMode;
+  if(scopeMain) scopeMain.hidden=wormholeMode;
+  if(scopeWh) scopeWh.hidden=!wormholeMode;
   const legend=$('legend');
   if(legend) legend.classList.toggle('wh-mode',wormholeMode);
 }
@@ -2232,13 +3654,14 @@ function renderAuth(){
 
 function syncAuthUi(){
   const me=st.me||{}, gate=$('authGate'), banner=$('authBanner'), note=$('authGateNote');
+  const reportView=!!(brMode&&savedReportId);
   if(note) note.hidden=!!me.sso;
   if(!me.logged_in){
-    if(gate) gate.hidden=false;
+    if(gate) gate.hidden=reportView;
     if(banner) banner.hidden=true;
   }else{
     if(gate) gate.hidden=true;
-    if(banner) banner.hidden=!!me.full_access;
+    if(banner) banner.hidden=!!me.full_access||reportView;
   }
   const btn=$('authSubmit');
   if(btn) btn.onclick=async e=>{
@@ -2248,7 +3671,7 @@ function syncAuthUi(){
     try{
       const r=await fetch('/auth/darksides',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':(st.me&&st.me.csrf)||''},body:JSON.stringify({password:input?input.value:''})});
       if(!r.ok){const d=await r.json().catch(()=>({}));if(err) err.textContent=d.error||'Неверный пароль';return}
-      const me2=await fetch('api/me',{cache:'no-store'}).then(x=>x.json()).catch(()=>me);
+      const me2=await fetch('/api/me',{cache:'no-store'}).then(x=>x.json()).catch(()=>me);
       st.me=me2; renderAuth(); syncAuthUi();
       if(input) input.value='';
       showToast('Полный доступ получен');
@@ -2270,7 +3693,8 @@ function applySparks(root){
 }
 function statsQuery(){
   const q=new URLSearchParams();
-  if(adv.region) q.set('region',adv.region);
+  const region=edenStatsRegion||adv.region;
+  if(region) q.set('region',region);
   if(adv.ally.trim()) q.set('ally',adv.ally.trim());
   q.set('hours',String(statsHours));
   return q.toString();
@@ -2281,7 +3705,7 @@ async function loadStats(force){
   if(!force&&statsData&&statsKey===key&&Date.now()-(statsData._at||0)<30000){renderStats();return}
   statsBusy=true;
   try{
-    const r=await fetch('api/stats'+(key?'?'+key:''),{cache:'no-store'});
+    const r=await fetch('/api/stats'+(key?'?'+key:''),{cache:'no-store'});
     if(r.status===403){statsData={locked:true,_at:Date.now()};statsKey=key}
     else if(!r.ok) throw new Error('stats '+r.status);
     else{
@@ -2307,23 +3731,141 @@ function renderStats(){
   }
   if(locked) locked.hidden=true;
   if(bars) bars.hidden=false;
-  const scope=[adv.region?'регион '+adv.region:'',adv.ally.trim()?'альянс «'+adv.ally.trim()+'»':''].filter(Boolean).join(' · ')||'вся карта';
+  const region=edenStatsRegion||adv.region;
+  const scope=[region?'регион '+region:'',adv.ally.trim()?'альянс «'+adv.ally.trim()+'»':''].filter(Boolean).join(' · ')||'вся карта';
   const hours=+d.hours||statsHours,total=+d.total||0;
   const periodLabel=hours===168?'7 дней':`${hours} ч`;
   const periodEl=$('statsPeriod');if(periodEl) periodEl.value=String(statsHours);
+  renderEdenRegionOptions(region);
   $('statsChartTitle').textContent=`Потери за ${periodLabel} · ${scope}`;
   $('statsChartTotal').textContent=`${total} ${plural(total,'потеря','потери','потерь')}`;
   const counts=Array.isArray(d.counts)?d.counts:[],starts=Array.isArray(d.starts)?d.starts:[],mx=Math.max(1,...counts);
   const barsEl=$('statsBars');
   barsEl.innerHTML=counts.map((n,i)=>{
-    const label=starts[i]?new Date(starts[i]*1000).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'';
-    return `<i data-spark="${Math.max(4,Math.round(n/mx*100))}" title="${esc(label)}${label?': ':''}${+n||0}"></i>`;
+    const dt=starts[i]?new Date(starts[i]*1000):null;
+    const label=dt?(hours>24?(String(dt.getUTCDate()).padStart(2,'0')+'.'+String(dt.getUTCMonth()+1).padStart(2,'0')):dt.toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})):'';
+    return `<i data-spark="${Math.max(4,Math.round(n/Math.max(1,mx)*100))}" title="${esc(label)}${label?': ':''}${+n||0}"></i>`;
   }).join('');
   barsEl.setAttribute('aria-label',`Потери по часам: ${counts.join(', ')}`);
   applySparks(box);
   const top=Array.isArray(d.top)?d.top:[];
   $('statsTop').innerHTML=top.length?top.map((t,i)=>`<li><span class="stats-top-n">${i+1}</span><a href="${zkUrl(t.system_id)}" target="_blank" rel="noopener noreferrer" title="Открыть ${esc(t.name)} на zKillboard">${esc(t.name)}</a><span class="stats-top-reg">${esc(t.region||'')}</span><b>${+t.kills||0}</b></li>`).join(''):'<li class="stats-top-empty">За выбранный период потерь нет.</li>';
 }
+let edenRegionSig='';
+function renderEdenRegionOptions(selected){
+  const sel=$('statsRegion');if(!sel) return;
+  const names=new Set();
+  for(const rg of regions){if(rg&&rg.name&&!isWormholeRegion(rg.name)) names.add(rg.name)}
+  for(const n of Object.values(st.names||{})){if(n&&n.region&&!isWormholeRegion(n.region)) names.add(n.region)}
+  if(edenStatsRegion) names.add(edenStatsRegion);
+  const list=[...names].filter(Boolean).sort((a,b)=>a.localeCompare(b,'ru'));
+  const sig=list.join('|');
+  if(sig!==edenRegionSig){
+    edenRegionSig=sig;
+    sel.innerHTML='<option value="">все регионы</option>'+list.map(r=>`<option value="${esc(r)}">${esc(r)}</option>`).join('');
+  }
+  sel.value=selected||'';
+}
+function edenCapCount(ev){
+  let n=0;
+  const sh=ev.ships||{};
+  for(const list of [sh.used,sh.lost]) for(const t of list||[]) if(roleOf(t.name,t.role)==='Капиталы') n+=+t.n||0;
+  for(const s of sh.battle_sides||[]) for(const list of [s.ships_used,s.ships_lost]) for(const t of list||[]) if(roleOf(t.name,t.role)==='Капиталы') n+=+t.n||0;
+  return n;
+}
+function renderEdenSummary(){
+  const extra=$('edenLiveExtra'),regBox=$('edenRegions'),evBox=$('edenTopEvents'),hourBox=$('edenHour');
+  if(!extra&&!regBox&&!evBox&&!hourBox) return;
+  const fights=kind==='gang'?[]:(st.active||[]).filter(f=>eventOk(f));
+  const gangs=kind==='fight'?[]:(st.gangs||[]).filter(q=>eventOk(q));
+  const camps=kind==='all'?(st.camps||[]).filter(c=>eventOk(c)):[];
+  const all=[...fights,...gangs,...camps];
+  const livePilots=all.reduce((a,o)=>a+(+o.pilots||0),0);
+  const liveIsk=all.reduce((a,o)=>a+(+o.isk||0),0);
+  const liveCaps=all.reduce((a,o)=>a+edenCapCount(o),0);
+  if(extra) extra.innerHTML=`<div class="eden-mini"><span>Пилоты в событиях</span><b>${livePilots}</b></div><div class="eden-mini"><span>Ущерб в событиях</span><b>${isk(liveIsk)} ISK</b></div><div class="eden-mini"><span>Капиталы в событиях</span><b>${liveCaps}</b></div>`;
+  const heatOk=kind==='gang'?[]:(heatList()||[]).filter(h=>ok(h[0]));
+  const byReg={};
+  for(const [id,n] of heatOk){const r=info(id).region||'вне карты';byReg[r]=(byReg[r]||0)+n}
+  const topReg=Object.entries(byReg).sort((a,b)=>b[1]-a[1]).slice(0,7);
+  if(regBox) regBox.innerHTML=topReg.length?topReg.map(([r,n])=>r==='вне карты'?`<div class="eden-row"><span class="eden-row-name">${esc(r)}</span><b>${n}</b></div>`:`<button type="button" class="eden-row" data-eden-region="${esc(r)}"><span class="eden-row-name">${esc(r)}</span><b>${n}</b></button>`).join(''):'<div class="eden-empty">нет данных</div>';
+  const topEv=all.slice().sort((a,b)=>(+b.isk||0)-(+a.isk||0)).slice(0,5);
+  if(evBox) evBox.innerHTML=topEv.length?topEv.map(o=>{
+    const k=eventKind(o),s=info(o.system_id);
+    return `<button type="button" class="eden-row eden-ev" data-eden-goto="${+o.system_id||0}"><span class="card-tag tag-${k==='g'?'gang':k==='c'?'camp':'fight'}">${k==='g'?'Ганг':k==='c'?'Кемп':'Бой'}</span><span class="eden-row-name">${esc(s.name||o.system_id)}<small>${esc(s.region||'')}</small></span><span class="eden-row-stats">${+o.pilots||0} ${plural(+o.pilots||0,'пилот','пилота','пилотов')} · ${+o.kills||0} ${plural(+o.kills||0,'килл','килла','киллов')} · ${isk(o.isk)} ISK</span></button>`;
+  }).join(''):'<div class="eden-empty">нет активных событий</div>';
+  if(hourBox){
+    const hr=st.hour||{};
+    if(!hr.kills){hourBox.hidden=true;hourBox.innerHTML=''}
+    else{
+      const topShip=topShipText(hr.top_ships,3),allies=hr.top_allies||[],b=hr.biggest||{};
+      const chg=hr.kills_change==null?'':`${hr.kills_change>0?'+':''}${hr.kills_change}% к прошлому часу`;
+      hourBox.hidden=false;
+      hourBox.innerHTML=`<h3>За последний час</h3><div class="eden-hour-grid"><div><span>Киллы</span><b>${+hr.kills||0}</b></div><div><span>Ущерб</span><b>${isk(hr.isk)} ISK</b></div>${chg?`<div><span>Изменение</span><b>${esc(chg)}</b></div>`:''}</div>${b&&+b.isk>0?`<div class="eden-hour-line"><span>Самая дорогая потеря часа:</span> <b>${esc(b.ship||'—')}</b> · ${isk(b.isk)} ISK · ${esc(b.system||info(+b.system_id||0).name||'')}</div>`:''}${topShip?`<div class="eden-hour-line"><span>Чаще гибнут:</span> ${esc(topShip)}</div>`:''}${allies.length?`<div class="eden-hour-line"><span>Больше всех теряют:</span> ${allies.slice(0,3).map(a=>`${esc(a.name)} ×${+a.n||0}`).join(' · ')}</div>`:''}`;
+    }
+  }
+}
+const edenPopEl=$('edenPop'),edenBtnEl=$('edenBtn');
+function openEden(pin){
+  clearTimeout(edenHideT);
+  const pop=$('edenPop'),btn=$('edenBtn');if(!pop||!btn) return;
+  if(pin) edenPinned=true;
+  pop.hidden=false;btn.setAttribute('aria-expanded','true');
+  renderEdenSummary();renderStats();
+  if(!statsData) loadStats(false);
+}
+function closeEden(){
+  clearTimeout(edenHideT);edenPinned=false;
+  const pop=$('edenPop'),btn=$('edenBtn');if(!pop||!btn) return;
+  pop.hidden=true;btn.setAttribute('aria-expanded','false');
+}
+function scheduleEdenClose(){
+  clearTimeout(edenHideT);if(edenPinned) return;
+  edenHideT=setTimeout(()=>{if(!edenPinned) closeEden()},220);
+}
+if(edenBtnEl&&edenPopEl){
+  edenBtnEl.addEventListener('mouseenter',()=>openEden(false));
+  edenBtnEl.addEventListener('mouseleave',scheduleEdenClose);
+  edenPopEl.addEventListener('mouseenter',()=>clearTimeout(edenHideT));
+  edenPopEl.addEventListener('mouseleave',scheduleEdenClose);
+  edenBtnEl.addEventListener('focus',()=>openEden(false));
+  edenBtnEl.addEventListener('blur',scheduleEdenClose);
+  edenPopEl.addEventListener('focusin',()=>clearTimeout(edenHideT));
+  edenPopEl.addEventListener('focusout',scheduleEdenClose);
+  edenBtnEl.addEventListener('click',e=>{
+    e.preventDefault();
+    if(!edenPopEl.hidden&&edenPinned) closeEden();else openEden(true);
+  });
+  edenBtnEl.addEventListener('keydown',e=>{
+    if(e.key==='Enter'||e.key===' '){e.preventDefault();if(!edenPopEl.hidden&&edenPinned) closeEden();else openEden(true)}
+    else if(e.key==='Escape'&&!edenPopEl.hidden){e.preventDefault();e.stopPropagation();closeEden()}
+  });
+  const ednClose=$('edenClose');if(ednClose) ednClose.addEventListener('click',e=>{e.preventDefault();closeEden()});
+  document.addEventListener('pointerdown',e=>{
+    if(edenPopEl.hidden) return;
+    if(!edenBtnEl.contains(e.target)&&!edenPopEl.contains(e.target)) closeEden();
+  });
+  document.addEventListener('keydown',e=>{
+    if(e.key==='Escape'&&!edenPopEl.hidden){closeEden()}
+  });
+}
+if(edenPopEl) edenPopEl.addEventListener('click',e=>{
+  const reg=e.target.closest('[data-eden-region]');
+  if(reg){
+    e.preventDefault();const r=reg.getAttribute('data-eden-region')||'';
+    adv.region=r;if($('fRegion')) $('fRegion').value=r;
+    edenStatsRegion='';panel();requestDraw();loadStats(true);renderEdenSummary();
+    return;
+  }
+  const go=e.target.closest('[data-eden-goto]');
+  if(go){
+    e.preventDefault();const id=+go.getAttribute('data-eden-goto')||0;
+    closeEden();if(!id) return;
+    if(sys.has(id)) flyTo(id);
+    if(!focusFeedSystem(id,true,'center')){selectCard(id,false);panel()}
+    requestDraw();
+  }
+});
 function renderRegionOptions(){
   const sel=$('fRegion');if(!sel) return;
   const names=new Set();
@@ -2469,7 +4011,7 @@ function renderSuggest(){
 function pickOrigin(id){
   id=+id;const s=sys.get(id);if(!s) return;
   origin=id;selected=id;search.value=s.name;hideSuggest();
-  applyRadius();flyTo(id);panel();markFlash(id);syncUrl();
+  applyRadius();flyTo(id);panel();markFlash(id);
 }
 function pickSuggestion(it){
   if(!it) return;
@@ -2484,7 +4026,7 @@ function pickSuggestion(it){
   if(it.t==='ally'||it.t==='corp'){
     if(it.t==='ally') adv.ally=it.name; else adv.corp=it.name;
     syncAdvInputs();hideSuggest();if(document.activeElement===search) search.blur();
-    panel();requestDraw();syncUrl();
+    panel();requestDraw();
     showToast(`${it.t==='ally'?'Альянс':'Корпорация'} «${it.name}» в фильтре`);
   }
 }
@@ -2501,7 +4043,7 @@ function applyRadius(){
       }
     }
   }
-  updateOriginChip();panel();requestDraw();syncUrl();
+  updateOriginChip();panel();requestDraw();
 }
 function clearFilter(){
   origin=null;radius=0;dist=null;selected=null;search.value='';radiusEl.value='0';hideSuggest();
@@ -2509,7 +4051,7 @@ function clearFilter(){
   kind='all';secSet.clear();
   adv.pilots=0;adv.kills=0;adv.isk=0;adv.region='';adv.ally='';adv.corp='';adv.ship='';adv.heat=30;adv.capital=false;
   syncAdvInputs();
-  updateOriginChip();panel();requestDraw();syncUrl();
+  updateOriginChip();panel();requestDraw();
 }
 function syncUrl(){
   if(restoringUrl) return;
@@ -2688,7 +4230,7 @@ async function whLoadKills(id,force){
   if(!force&&whKillsKey===String(id)&&Date.now()-whKillsAt<20000){whRenderTimeline();return}
   whTimelineEl.innerHTML='<div class="wh-loading">Загружаю киллы…</div>';
   try{
-    const r=await fetch('api/system-kills?system='+id,{cache:'no-store'});
+    const r=await fetch('/api/system-kills?system='+id,{cache:'no-store'});
     if(!r.ok) throw new Error('kills '+r.status);
     const d=await r.json();
     whKills=Array.isArray(d.items)?d.items:[];
@@ -2829,7 +4371,7 @@ function applyFilterState(f){
 }
 function applyPreset(index){
   const p=loadPresets()[index];if(!p) return;
-  applyFilterState(p.filters);setPresetNote(`Применён пресет «${p.name}»`);panel();requestDraw();syncUrl();
+  applyFilterState(p.filters);setPresetNote(`Применён пресет «${p.name}»`);panel();requestDraw();
 }
 function deletePreset(index){
   const list=loadPresets();if(index<0||index>=list.length) return;
@@ -2875,7 +4417,7 @@ function renderHelp(){
     <article class="help-card">
       <h3>Поиск систем</h3>
       <p>Начните вводить название системы или региона в поиске карты. Найденная система приближается, получает кольцо выбора и короткую пульсацию.</p>
-      <p>В режиме <b>Wormholes</b> работает отдельный поиск: выберите систему, чтобы увидеть её таймлайн и последние киллы.</p>
+      <p>В режиме Wormholes работает отдельный поиск: выберите систему, чтобы увидеть её таймлайн и последние киллы.</p>
     </article>
     <article class="help-card">
       <h3>Карточки и Battle report</h3>
@@ -2985,6 +4527,157 @@ async function loadMeta(){
   if($('helpModal')&&!$('helpModal').hidden) renderHelp();
 }
 if($('settingsBtn')) $('settingsBtn').addEventListener('click',()=>setSettings($('settingsModal').hidden));
+function reportUtcInputValue(ms){const d=new Date(ms);return d.toISOString().slice(0,16)}
+function reportAvailableRangeText(){const now=Date.now(),from=new Date(now-6*3600e3);return 'Доступный диапазон (UTC): '+from.toISOString().slice(0,16).replace('T',' ')+' — '+new Date(now).toISOString().slice(0,16).replace('T',' ')}
+if($('customReportBtn')) $('customReportBtn').addEventListener('click',()=>reportModalSetOpen(true));
+(function(){
+  const inp=$('reportSystem'), box=$('reportSuggest');
+  if(!inp||!box) return;
+  const hide=()=>{box.hidden=true;box.innerHTML=''};
+  const update=()=>{
+    const q=inp.value.trim().toLowerCase();
+    if(!q){hide();return}
+    const hits=[...sys].filter(([id,s])=>{const n=String(s&&s.name||'').toLowerCase();return n.startsWith(q)||n.includes(q)}).slice(0,8);
+    if(!hits.length){hide();return}
+    box.innerHTML=hits.map(([id,s])=>`<button type="button" role="option" class="report-sug" data-sid="${id}">${esc(s.name)}</button>`).join('');
+    box.hidden=false;
+  };
+  inp.addEventListener('input',update);
+  inp.addEventListener('focus',()=>{if(inp.value.trim()) update()});
+  document.addEventListener('click',e=>{
+    const b=e.target.closest('.report-sug');
+    if(!b) return;
+    inp.value=b.textContent.trim();
+    hide();
+  });
+  document.addEventListener('click',e=>{if(!e.target.closest('#reportModal')) hide()});
+})();
+['reportSystem','reportStart','reportEnd'].forEach(id=>{const el=$(id);if(el) el.addEventListener('input',()=>{const st=$('reportStatus');if(st) st.textContent=reportAvailableRangeText()})});
+if($('reportClose')) $('reportClose').addEventListener('click',()=>{if($('reportModal')) $('reportModal').hidden=true});
+function reportTimeToUtcIso(v){
+  v=(v||'').trim();
+  if(!v) return null;
+  if(!/:\d{2}$/.test(v)) v+=':00';
+  const d=new Date(v+'Z');
+  return Number.isNaN(d.getTime())?null:d.toISOString();
+}
+function reportModalSetOpen(open){
+  const modal=$('reportModal');if(!modal) return;
+  modal.hidden=!open;
+  if(open){
+    const sysIn=$('reportSystem'), stIn=$('reportStart'), enIn=$('reportEnd'), status=$('reportStatus');
+    if(sysIn&&!sysIn.value) sysIn.focus();
+    if(stIn&&!stIn.value) stIn.value=reportUtcInputValue(Date.now()-3600e3);
+    if(enIn&&!enIn.value) enIn.value=reportUtcInputValue(Date.now());
+    if(status) status.textContent=reportAvailableRangeText();
+  }
+}
+let reportsReturnFocus=null;
+function setReports(open){
+  const modal=$('reportsModal'),back=$('reportsBackdrop'),btn=$('reportsBtn');
+  if(!modal) return;
+  open=!!open;
+  if(open){
+    const ae=document.activeElement;
+    reportsReturnFocus=ae&&ae!==document.body?ae:btn;
+    modal.hidden=false;if(back) back.hidden=false;
+    loadReports();
+    const close=$('reportsClose');if(close){try{close.focus({preventScroll:true})}catch(e){close.focus()}}
+  }else{
+    modal.hidden=true;if(back) back.hidden=true;
+    const ret=reportsReturnFocus&&reportsReturnFocus.isConnected?reportsReturnFocus:btn;
+    reportsReturnFocus=null;
+    if(ret){try{ret.focus({preventScroll:true})}catch(e){}}
+  }
+}
+let reportsCache=[],reportsTtl=30,reportsQuery='',reportsFilter='all';
+function isCustomReport(it){return !!(it&&(it.custom||it.manual||it.kind==='c'))}
+function renderReports(){
+  const box=$('reportsList');if(!box) return;
+  const all=reportsCache,q=reportsQuery.trim().toLowerCase();
+  const list=all.filter(it=>{
+    if(reportsFilter==='custom'&&!isCustomReport(it)) return false;
+    if(!q) return true;
+    const hay=[it.title,it.name,it.notes,it.id,isCustomReport(it)?'свой':'бой',it.kind==='g'?'ганг':''].filter(Boolean).join(' ').toLowerCase();
+    return hay.includes(q);
+  });
+  document.querySelectorAll('[data-reports-filter]').forEach(b=>b.setAttribute('aria-pressed',String((b.getAttribute('data-reports-filter')||'all')===reportsFilter)));
+  const cnt=$('reportsCount');
+  if(cnt) cnt.textContent=all.length?`Отчётов: ${list.length===all.length?all.length:list.length+' из '+all.length} · хранение ${reportsTtl} дн.`:`Хранение ${reportsTtl} дн.`;
+  if(!all.length){box.innerHTML='<div class="br-empty">Сохранённых отчётов пока нет.</div>';return}
+  if(!list.length){box.innerHTML=`<div class="br-empty">${reportsFilter==='custom'&&!q?'Своих отчётов пока нет.':'Ничего не найдено.'}</div>`;return}
+  box.innerHTML=list.map(it=>{
+    const custom=isCustomReport(it);
+    const when=it.updated?new Date(+it.updated*1000).toISOString().slice(0,16).replace('T',' '):'—';
+    const kindTxt=custom?'Свой':it.kind==='g'?'Ганг':'Бой';
+    const meta=[it.name||'',it.kills?`${it.kills} ${plural(it.kills,'килл','килла','киллов')}`:'',it.isk?isk(it.isk)+' ISK':''].filter(Boolean).join(' · ');
+    const notes=it.notes?`<span class="reports-item-notes">${esc(it.notes)}</span>`:'';
+    return `<a class="reports-item" href="/r/${encodeURIComponent(it.id)}"><span class="reports-item-main"><b>${esc(it.title||it.name||'Battle report')}</b>${it.live?'<span class="reports-live">живой</span>':''}<span class="reports-item-meta">${esc(meta||'—')}</span>${notes}</span><span class="reports-item-side"><span class="reports-kind${custom?' is-custom':''}">${kindTxt}</span><span class="reports-item-time">${when}</span>${it.shared?'<span class="reports-shared">ссылка</span>':''}</span></a>`;
+  }).join('');
+}
+async function loadReports(){
+  const box=$('reportsList');if(!box) return;
+  box.innerHTML='<div class="br-empty">Загружаю…</div>';
+  try{
+    const r=await fetch('/api/reports',{cache:'no-store'});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok){
+      if(r.status===401||r.status===403) box.innerHTML='<div class="br-empty">Нужен полный доступ</div>';
+      else box.innerHTML='<div class="br-empty">Не удалось загрузить отчёты</div>';
+      return;
+    }
+    reportsCache=Array.isArray(d.reports)?d.reports:[];
+    reportsTtl=d.ttl_days||30;
+    renderReports();
+  }catch(e){box.innerHTML='<div class="br-empty">Ошибка сети</div>'}
+}
+if($('reportsBtn')) $('reportsBtn').addEventListener('click',()=>setReports(true));
+if($('reportsClose')) $('reportsClose').addEventListener('click',()=>setReports(false));
+if($('reportsBackdrop')) $('reportsBackdrop').addEventListener('click',()=>setReports(false));
+if($('reportsRefresh')) $('reportsRefresh').addEventListener('click',()=>loadReports());
+if($('reportsNew')) $('reportsNew').addEventListener('click',()=>{setReports(false);if($('customReportBtn')) $('customReportBtn').click()});
+document.querySelectorAll('[data-reports-filter]').forEach(b=>b.addEventListener('click',()=>{
+  reportsFilter=b.getAttribute('data-reports-filter')||'all';renderReports();
+}));
+if($('reportsSearch')) $('reportsSearch').addEventListener('input',e=>{reportsQuery=e.target.value||'';renderReports()});
+document.addEventListener('keydown',e=>{
+  const m=$('reportsModal');
+  if(!m||m.hidden) return;
+  if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();setReports(false);return}
+  if(e.key==='Tab'){
+    const f=[...m.querySelectorAll('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])')].filter(el=>!el.disabled&&!el.hidden&&el.offsetParent!==null);
+    if(f.length){
+      e.stopImmediatePropagation();
+      const first=f[0],last=f[f.length-1];
+      if(e.shiftKey&&(document.activeElement===first||!m.contains(document.activeElement))){e.preventDefault();last.focus()}
+      else if(!e.shiftKey&&(document.activeElement===last||!m.contains(document.activeElement))){e.preventDefault();first.focus()}
+    }
+  }
+});
+if($('reportAnalyze')) $('reportAnalyze').addEventListener('click',async()=>{
+  const sysEl=$('reportSystem'), stEl=$('reportStart'), enEl=$('reportEnd'), status=$('reportStatus');
+  const q=(sysEl&&sysEl.value||'').trim().toLowerCase();
+  const nameMap=new Map([...sys].map(([id,s])=>[String(s.name||'').toLowerCase(),id]));
+  let sid=nameMap.get(q);
+  if(sid==null&&q){const hits=[...nameMap.entries()].filter(([n])=>n.startsWith(q)||n.includes(q));
+    if(hits.length===1) sid=hits[0][1];}
+  if(sid==null){if(status) status.textContent='Система не найдена';return}
+  const btn=$('reportAnalyze'); if(btn) btn.disabled=true;
+  if(status) status.textContent='Создаю отчёт…';
+  const titleEl=$('reportTitleInput'), notesEl=$('reportNotesInput');
+  const ev={system_id:sid,kind:'c',title:(titleEl&&titleEl.value||'').trim()||'Battle report',start:reportTimeToUtcIso(stEl&&stEl.value),end:reportTimeToUtcIso(enEl&&enEl.value),notes:(notesEl&&notesEl.value||'').trim()};
+  try{
+    const r=await fetch('/api/reports',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':(st.me&&st.me.csrf)||''},body:JSON.stringify(ev)});
+    const d=await r.json();
+    if(d&&d.id){
+      const url=new URL(d.url||('/r/'+d.id),location.origin).href;
+      if(status) status.textContent='Открываю отчёт…';
+      location.href=url;
+    }
+    else if(status) status.textContent=(d&&d.error)?d.error:'Не удалось создать отчёт';
+  }catch(e){if(status) status.textContent='Ошибка создания отчёта'}
+  finally{if(btn) btn.disabled=false}
+});
 if($('settingsClose')) $('settingsClose').addEventListener('click',()=>setSettings(false));
 if($('settingsBackdrop')) $('settingsBackdrop').addEventListener('click',()=>setSettings(false));
 if($('settingsTheme')) $('settingsTheme').addEventListener('change',e=>{
@@ -3063,11 +4756,15 @@ function positionTour(){
 function renderTourStep(){
   if(!tour) return;
   const step=tourStep();
-  $('tourCount').textContent=`Шаг ${tourIdx+1} из ${TOUR_STEPS.length}`;
-  $('tourTitle').textContent=step.title;
-  $('tourText').textContent=step.text;
+  const en=uiLang==='en';
+  $('tourCount').textContent=en?`Step ${tourIdx+1} of ${TOUR_STEPS.length}`:`Шаг ${tourIdx+1} из ${TOUR_STEPS.length}`;
+  $('tourTitle').textContent=trEn(step.title);
+  $('tourText').textContent=trEn(step.text);
   $('tourPrev').disabled=tourIdx===0;
-  $('tourNext').textContent=tourIdx===TOUR_STEPS.length-1?'Готово':'Далее';
+  $('tourPrev').textContent=en?'Back':'Назад';
+  $('tourSkip').textContent=en?'Skip':'Пропустить';
+  $('tourClose').setAttribute('aria-label',en?'Close tutorial':'Закрыть обучение');
+  $('tourNext').textContent=en?(tourIdx===TOUR_STEPS.length-1?'Done':'Next'):(tourIdx===TOUR_STEPS.length-1?'Готово':'Далее');
   const target=document.querySelector(step.sel);
   if(target) try{target.scrollIntoView({block:'center',behavior:'auto'})}catch(e){}
   positionTour();
@@ -3107,6 +4804,7 @@ function closeTour(){
   const ret=tourReturnFocus&&tourReturnFocus.isConnected?tourReturnFocus:null;
   tourReturnFocus=null;
   if(ret){try{ret.focus({preventScroll:true})}catch(e){}}
+  try{localStorage.setItem('zames-tour-done','1')}catch(e){}
 }
 if($('helpBox')) $('helpBox').addEventListener('click',e=>{
   if(!e.target.closest('#tourStart')) return;
@@ -3175,13 +4873,8 @@ function syncLayerToggles(){
   if(c) c.checked=showCamps;
 }
 function syncCalm(){
-  const b=$('calmBtn');if(b) b.setAttribute('aria-pressed',String(calm));
   document.documentElement.classList.toggle('calm',!!calm);
 }
-if($('calmBtn')) $('calmBtn').addEventListener('click',()=>{
-  calm=!calm;try{localStorage.setItem('zames-calm',calm?'1':'0')}catch(e){}
-  syncCalm();syncSettings();requestDraw();showToast(calm?'Меньше анимации: включено':'Меньше анимации: выключено');
-});
 function syncFeedSort(){const el=$('feedSort');if(el) el.value=feedSort}
 if($('feedSort')) $('feedSort').addEventListener('change',e=>{
   const v=e.target.value;
@@ -3204,7 +4897,7 @@ if($('useMe')) $('useMe').addEventListener('click',()=>{
   if(radius<=0) radius=5;
   radiusEl.value=String(radius);
   selected=origin;search.value=info(origin).name;
-  applyRadius();flyTo(origin);syncUrl();
+  applyRadius();flyTo(origin);
 });
 function syncToMap(){
   const b=$('toMap');if(!b) return;
@@ -3236,9 +4929,9 @@ document.querySelectorAll('[data-feed-mode]').forEach(b=>b.addEventListener('cli
   const mode=b.dataset.feedMode;if(!['active','history'].includes(mode)||mode===feedMode) return;
   feedMode=mode;expandedKey=null;feedLimit=12;panel();syncUrl();
 }));
-$('fShip').addEventListener('change',e=>{adv.ship=e.target.value;panel();requestDraw();syncUrl()});
-const fCapitalEl=$('fCapital');if(fCapitalEl) fCapitalEl.addEventListener('click',()=>{adv.capital=!adv.capital;syncAdvInputs();panel();requestDraw();syncUrl()});
-$('fCamps').addEventListener('change',e=>{showCamps=!!e.target.checked;panel();requestDraw();syncUrl()});
+$('fShip').addEventListener('change',e=>{adv.ship=e.target.value;panel();requestDraw()});
+const fCapitalEl=$('fCapital');if(fCapitalEl) fCapitalEl.addEventListener('click',()=>{adv.capital=!adv.capital;syncAdvInputs();panel();requestDraw()});
+$('fCamps').addEventListener('change',e=>{showCamps=!!e.target.checked;panel();requestDraw()});
 $('presetSave').addEventListener('click',savePreset);
 $('presetName').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();savePreset()}});
 $('presetList').addEventListener('click',e=>{
@@ -3246,29 +4939,33 @@ $('presetList').addEventListener('click',e=>{
   if(a){e.stopPropagation();applyPreset(+a.dataset.presetApply)}
   else if(d){e.stopPropagation();deletePreset(+d.dataset.presetDel)}
 });
-$('fDark').addEventListener('change',e=>{darkExcluded=!!e.target.checked;panel();requestDraw();syncUrl()});
-$('fPilots').addEventListener('input',e=>{adv.pilots=parseInt(e.target.value,10)||0;rangeFill(e.target);syncAdvLabels();panel();requestDraw();syncUrl()});
-$('fKills').addEventListener('input',e=>{adv.kills=parseInt(e.target.value,10)||0;rangeFill(e.target);syncAdvLabels();panel();requestDraw();syncUrl()});
-$('fIsk').addEventListener('input',e=>{const i=parseInt(e.target.value,10)||0;adv.isk=ISK_OPTS[i]||0;rangeFill(e.target);syncAdvLabels();panel();requestDraw();syncUrl()});
-$('fPeriod').addEventListener('input',e=>{const i=parseInt(e.target.value,10)||0;adv.heat=HEAT_MIN[i]||30;rangeFill(e.target);syncAdvLabels();panel();requestDraw();syncUrl()});
-$('fRegion').addEventListener('change',e=>{adv.region=e.target.value;panel();requestDraw();syncUrl()});
+$('fDark').addEventListener('change',e=>{darkExcluded=!!e.target.checked;panel();requestDraw()});
+$('fPilots').addEventListener('input',e=>{adv.pilots=parseInt(e.target.value,10)||0;rangeFill(e.target);syncAdvLabels();panel();requestDraw()});
+$('fKills').addEventListener('input',e=>{adv.kills=parseInt(e.target.value,10)||0;rangeFill(e.target);syncAdvLabels();panel();requestDraw()});
+$('fIsk').addEventListener('input',e=>{const i=parseInt(e.target.value,10)||0;adv.isk=ISK_OPTS[i]||0;rangeFill(e.target);syncAdvLabels();panel();requestDraw()});
+$('fPeriod').addEventListener('input',e=>{const i=parseInt(e.target.value,10)||0;adv.heat=HEAT_MIN[i]||30;rangeFill(e.target);syncAdvLabels();panel();requestDraw()});
+$('fRegion').addEventListener('change',e=>{adv.region=e.target.value;panel();requestDraw()});
 let allyTimer=null;
 $('fAlly').addEventListener('input',e=>{
   clearTimeout(allyTimer);
   const v=e.target.value;
-  allyTimer=setTimeout(()=>{adv.ally=v;panel();requestDraw();syncUrl()},140);
+  allyTimer=setTimeout(()=>{adv.ally=v;panel();requestDraw()},140);
 });
 let corpTimer=null;
 const fCorpEl=$('fCorp');
 if(fCorpEl) fCorpEl.addEventListener('input',e=>{
   clearTimeout(corpTimer);
   const v=e.target.value;
-  corpTimer=setTimeout(()=>{adv.corp=v;panel();requestDraw();syncUrl()},140);
+  corpTimer=setTimeout(()=>{adv.corp=v;panel();requestDraw()},140);
 });
 const statsPeriodEl=$('statsPeriod');
 if(statsPeriodEl) statsPeriodEl.addEventListener('change',()=>{
   const v=parseInt(statsPeriodEl.value,10);if(![6,24,168].includes(v)) return;
   statsHours=v;syncUrl();loadStats(true);
+});
+const statsRegionEl=$('statsRegion');
+if(statsRegionEl) statsRegionEl.addEventListener('change',()=>{
+  edenStatsRegion=statsRegionEl.value||'';loadStats(true);
 });
 $('helpBtn').addEventListener('click',e=>{e.preventDefault();e.stopPropagation();setHelp($('helpModal').hidden)});
 const helpCloseBtn=$('helpClose');if(helpCloseBtn) helpCloseBtn.addEventListener('click',()=>setHelp(false));
@@ -3335,7 +5032,7 @@ async function loadMap(){
   if(mapBusy) return;
   mapBusy=true;
   try{
-    const r=await fetch('api/map');if(!r.ok) throw new Error('map '+r.status);
+    const r=await fetch('/api/map');if(!r.ok) throw new Error('map '+r.status);
     const data=await r.json(),rows=(data.systems||[]).filter(row=>{
   const id=+row[0],region=row.length>5?row[5]:'';
   const wh=row.length>6?+row[6]:(id>=31000000||isWormholeRegion(region));
@@ -3432,7 +5129,7 @@ function syncThemeBtn(t){
   const b=$('themeBtn');if(!b) return;
   const svg=b.querySelector('svg');
   if(svg) svg.innerHTML=THEME_ICONS[t]||THEME_ICONS.dark;
-  const label=`Тема: ${THEME_NAMES[t]||t} · нажмите, чтобы сменить`;
+  const label=uiLang==='en'?`Theme: ${({light:'light',dark:'dark',deep:'very dark'}[t]||t)} · click to change`:`Тема: ${THEME_NAMES[t]||t} · нажмите, чтобы сменить`;
   b.title=label;b.setAttribute('aria-label',label);
 }
 function applyTheme(t){
@@ -3550,7 +5247,7 @@ else if(type==='ship'&&value){
 }
   else if(type==='region'&&value){adv.region=value;showToast(`Фильтр по региону «${value}»`)}
   else return;
-  syncAdvInputs();panel();requestDraw();syncUrl();
+  syncAdvInputs();panel();requestDraw();
   if(mapPopId!=null) renderMapPop();
 }
 function showEventOnMap(id){
@@ -3713,13 +5410,13 @@ document.querySelector('aside').addEventListener('click',e=>{
   if(b.id==='feedMore'){feedLimit+=12;panel();return}
   if(b.id==='newEvents'){newEventsCount=0;$('list').scrollTop=0;panel();load();return}
   if(b.hasAttribute('data-clear-origin')){clearFilter();return}
-  if(b.dataset.kind){kind=b.dataset.kind;panel();requestDraw();syncUrl();return}
+  if(b.dataset.kind){kind=b.dataset.kind;panel();requestDraw();return}
   if(b.dataset.sec){
     const v=b.dataset.sec;
     if(v==='all') secSet.clear();
     else if(secSet.has(v)) secSet.delete(v);
     else secSet.add(v);
-    panel();requestDraw();syncUrl();return;
+    panel();requestDraw();return;
   }
 });
 document.querySelector('aside').addEventListener('keydown',e=>{
@@ -3799,20 +5496,67 @@ function syncMapToggles(){
 if($('heatToggle')) $('heatToggle').addEventListener('click',()=>{showHeat=!showHeat;try{localStorage.setItem('zames-heat',showHeat?'1':'0')}catch(e){}syncMapToggles();requestDraw();showToast(showHeat?'Тепловая карта включена':'Тепловая карта скрыта')});
 if($('labelsToggle')) $('labelsToggle').addEventListener('click',()=>{showLabels=!showLabels;try{localStorage.setItem('zames-labels',showLabels?'1':'0')}catch(e){}syncMapToggles();requestDraw();showToast(showLabels?'Подписи систем включены':'Подписи систем скрыты')});
 if($('minimapToggle')) $('minimapToggle').addEventListener('click',()=>{showMinimap=!showMinimap;try{localStorage.setItem('zames-minimap',showMinimap?'1':'0')}catch(e){}syncMapToggles();requestDraw()});
-if($('minimap')) $('minimap').addEventListener('click',e=>{
-  if(!sys.size) return;
-  const r=e.currentTarget.getBoundingClientRect(),mx=(e.clientX-r.left)/r.width,my=(e.clientY-r.top)/r.height;
-  const b=mapBounds,spanX=b.maxX-b.minX||1,spanY=b.maxY-b.minY||1;
-  const wx=b.minX+clamp(mx,0,1)*spanX,wy=b.minY+clamp(my,0,1)*spanY;
-  const w=cv.clientWidth,h=cv.clientHeight;
-  animateView({k:view.k,x:w/2-wx*view.k,y:h/2-wy*view.k});
-});
+(function(){
+  const mini=$('minimap');if(!mini) return;
+  let dragId=null,downAtMini=null;
+  const worldAt=e=>{
+    const r=mini.getBoundingClientRect(),mx=(e.clientX-r.left)/r.width,my=(e.clientY-r.top)/r.height;
+    const b=mapBounds,spanX=b.maxX-b.minX||1,spanY=b.maxY-b.minY||1;
+    return [b.minX+clamp(mx,0,1)*spanX,b.minY+clamp(my,0,1)*spanY];
+  };
+  const panTo=e=>{
+    if(!sys.size) return;
+    const [wx,wy]=worldAt(e),w=cv.clientWidth,h=cv.clientHeight;
+    anim=null;view.x=w/2-wx*view.k;view.y=h/2-wy*view.k;requestDraw();
+  };
+  mini.addEventListener('pointerdown',e=>{
+    if(!sys.size||(e.pointerType==='mouse'&&e.button!==0)) return;
+    dragId=e.pointerId;downAtMini={x:e.clientX,y:e.clientY};
+    try{mini.setPointerCapture(dragId)}catch(err){}
+    panTo(e);e.preventDefault();
+  });
+  mini.addEventListener('pointermove',e=>{
+    if(dragId!==e.pointerId) return;
+    panTo(e);
+  });
+  const end=e=>{
+    if(dragId!==e.pointerId) return;
+    try{mini.releasePointerCapture(dragId)}catch(err){}
+    dragId=null;downAtMini=null;
+  };
+  mini.addEventListener('pointerup',end);
+  mini.addEventListener('pointercancel',end);
+})();
+const feedListEl=$('list');
+if(feedListEl) feedListEl.addEventListener('scroll',()=>{
+  if(newEventsCount>0&&feedListEl.scrollTop<=4){newEventsCount=0;const nb=$('newEvents');if(nb) nb.hidden=true;}
+},{passive:true});
 syncMapToggles();
 
 const pts=new Map();
 let dragMoved=false,downAt=null,lastW=0,lastH=0;
 function local(e){const r=cv.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]}
 function showTip(x,y){
+  if(hoverGang&&mapPopId==null){
+    const q=hoverGang;
+    const ids=(q.trail||[]).map(x=>+x).filter(id=>Number.isFinite(id)&&id>0);
+    const names=ids.map(id=>info(id).name||String(id));
+    const route=names.length<=8?names.join(' → '):names.slice(0,8).join(' → ')+' → …';
+    const jumps=Math.max(0,gangPath(q.trail).length-1);
+    const al=rawAllies(q.alliances)||'Без альянса';
+    const fleet=topShipText((q.ships||{}).used,5);
+    const lines=[`Ганг · ${al}`];
+    if(route) lines.push(`Маршрут${jumps>1?` (${jumps} ${plural(jumps,'прыжок','прыжка','прыжков')})`:''}: ${route}`);
+    if(fleet) lines.push(`Состав: ${fleet}`);
+    lines.push(`Пилоты: ${q.pilots} ${plural(q.pilots,'пилот','пилота','пилотов')} · киллы: ${q.kills} · ${isk(q.isk)} ISK`);
+    const text=lines.join('\n');
+    if(tip.textContent!==text) tip.textContent=text;
+    tip.hidden=false;
+    const w=cv.clientWidth,h2=cv.clientHeight,tw=tip.offsetWidth,th=tip.offsetHeight;
+    tip.style.left=clamp(x+14,4,Math.max(4,w-tw-4))+'px';
+    tip.style.top=clamp(y+14,4,Math.max(4,h2-th-4))+'px';
+    return;
+  }
   if(hoverCluster!=null&&hover==null&&mapPopId==null){
     const cc=hoverCluster,text=`Скопление событий: ${cc.n} · систем: ${cc.ids.length}\nКлик — приблизить`;
     if(tip.textContent!==text) tip.textContent=text;
@@ -3933,17 +5677,33 @@ function zoomCluster(cl){
   animateView({k,x:w/2-cl.wx*k,y:h/2-cl.wy*k});
   hoverCluster=null;tip.hidden=true;requestDraw();
 }
+function gangHitAt(x,y){
+  if(wormholeMode||kind==='fight'||!sys.size) return null;
+  const k=view.k,x0=view.x,y0=view.y;
+  let best=null,bd=10;
+  for(const q of st.gangs||[]){
+    if(!eventOk(q)) continue;
+    const pts=[];
+    for(const id of gangPath(q.trail)){const s=sys.get(+id);if(s)pts.push([s.x*k+x0,s.y*k+y0])}
+    let d0=Infinity;
+    if(pts.length===1) d0=Math.hypot(x-pts[0][0],y-pts[0][1]);
+    for(let i=1;i<pts.length;i++) d0=Math.min(d0,pointSegDist(x,y,pts[i-1][0],pts[i-1][1],pts[i][0],pts[i][1]));
+    if(d0<=bd){bd=d0;best=q}
+  }
+  return best;
+}
 function hoverAt(x,y){
   const clu=clusterAt(x,y);
-  const ev=clu?null:eventHitAt(x,y),best=ev!=null?ev:clu?null:nearestAt(x,y,9);
-  cv.classList.toggle('over-event',ev!=null||!!clu);
-  if(best!==hover||clu!==hoverCluster){hover=best;hoverCluster=clu;requestDraw()}
+  const gq=clu?null:gangHitAt(x,y);
+  const ev=clu||gq?null:eventHitAt(x,y),best=ev!=null?ev:gq?+gq.system_id:clu?null:nearestAt(x,y,9);
+  cv.classList.toggle('over-event',ev!=null||!!gq||!!clu);
+  if(best!==hover||clu!==hoverCluster||gq!==hoverGang){hover=best;hoverCluster=clu;hoverGang=gq;requestDraw()}
   showTip(x,y);
 }
 cv.addEventListener('pointerdown',e=>{
   if(e.pointerType==='mouse'&&e.button!==0) return;
   const [x,y]=local(e);pts.set(e.pointerId,{x,y});downAt={x,y};dragMoved=false;anim=null;
-  hover=null;hoverCluster=null;tip.hidden=true;cv.classList.remove('over-event');cv.classList.add('dragging');
+  hover=null;hoverCluster=null;hoverGang=null;tip.hidden=true;cv.classList.remove('over-event');cv.classList.add('dragging');
   try{cv.setPointerCapture(e.pointerId)}catch(err){}
   requestDraw();
 });
@@ -3982,12 +5742,12 @@ function endPtr(e){
       if(!focusFeedSystem(best,true,'center')){selectCard(best,false);panel()}
       requestDraw();openMapPop(best,x,y);tip.hidden=true;
       cv.classList.toggle('over-event',ev!=null);
-    }else{hover=null;tip.hidden=true;closeMapPop();cv.classList.remove('over-event');requestDraw()}
+    }else{hover=null;hoverGang=null;tip.hidden=true;closeMapPop();cv.classList.remove('over-event');requestDraw()}
   }
 }
 cv.addEventListener('pointerup',endPtr);
 cv.addEventListener('pointercancel',endPtr);
-cv.addEventListener('pointerleave',e=>{if(e.pointerType!=='mouse') return;hover=null;hoverCluster=null;tip.hidden=true;cv.classList.remove('over-event');requestDraw()});
+cv.addEventListener('pointerleave',e=>{if(e.pointerType!=='mouse') return;hover=null;hoverCluster=null;hoverGang=null;tip.hidden=true;cv.classList.remove('over-event');requestDraw()});
 cv.addEventListener('keydown',e=>{
   const w=cv.clientWidth,h=cv.clientHeight;
   if(e.key==='ArrowLeft'||e.key==='ArrowRight'||e.key==='ArrowUp'||e.key==='ArrowDown'){
@@ -4016,7 +5776,7 @@ cv.addEventListener('keydown',e=>{
   }else if(e.key==='Escape'){
     if(hover!=null||!tip.hidden){
       e.preventDefault();e.stopPropagation();
-      hover=null;tip.hidden=true;requestDraw();
+      hover=null;hoverGang=null;tip.hidden=true;requestDraw();
     }
   }
 });
@@ -4046,7 +5806,7 @@ let sse=null,sseLive=false,sseTs=null,sseRetry=null,sseFails=0;
 function startStream(){
   if(!(st.me&&st.me.logged_in&&st.me.full_access)) return;
   if(sse||!window.EventSource) return;
-  try{sse=new EventSource('api/stream')}catch(e){sse=null;return}
+  try{sse=new EventSource('/api/stream')}catch(e){sse=null;return}
   sse.onopen=()=>{sseFails=0;sseLive=true;updateFeed()};
   sse.onmessage=e=>{
     let d=null;try{d=JSON.parse(e.data)}catch(err){}
@@ -4089,10 +5849,11 @@ async function load(){
   loadBusy=true;
   let me=st.me||{};
   try{
-    const rm=await fetch('api/me',{cache:'no-store'});
+    const rm=await fetch('/api/me',{cache:'no-store'});
     if(rm.ok) me=await rm.json();
   }catch(e){}
   st.me=me;renderAuth();syncAuthUi();
+  if(savedReportId) loadSavedReport();
   if(!me.logged_in){
     loadBusy=false;clearTimeout(loadTimer);loadTimer=setTimeout(load,30000);updateFeed();renderFeedError();updateTimers();return;
   }
@@ -4104,11 +5865,12 @@ async function load(){
   if(!sys.size) loadMap();
   if(!newsLoaded) loadNews();
   try{
-    const rf=await fetch('api/fights',{cache:'no-store'});
+    const rf=await fetch('/api/fights',{cache:'no-store'});
     if(!rf.ok) throw new Error('fights '+rf.status);
     const fights=await rf.json(),prev=st;
     const eventKeys=data=>new Set([...(data.active||[]),...(data.gangs||[]),...(data.camps||[])].map(o=>eventKind(o)+':'+(+o.system_id||0)));
-    if(prev.loaded&&feedMode==='active'){
+    const feedEl=$('list'),atTop=!feedEl||feedEl.scrollTop<=4;
+    if(prev.loaded&&feedMode==='active'&&!atTop){
       const oldKeys=eventKeys(prev),fresh=eventKeys(fights);
       let added=0;for(const k of fresh) if(!oldKeys.has(k)) added++;
       newEventsCount=added?Math.max(newEventsCount,added):newEventsCount;
@@ -4141,7 +5903,7 @@ async function load(){
   }finally{
     loadBusy=false;
     clearTimeout(loadTimer);
-    const wait=sseLive?60000:POLL_MS;
+    const wait=sseLive?30000:POLL_MS;
     retryAt=Date.now()+wait;
     loadTimer=setTimeout(load,wait);
     renderFeedError();updateTimers();

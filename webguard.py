@@ -150,12 +150,16 @@ def nginx_quote(value):
 
 def render_caddy(domain, port):
     csp = ("default-src 'self'; img-src 'self' https://images.evetech.net data:; "
-           "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
+           "style-src 'self'; script-src 'self'; "
            "connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
     return f"""{BEGIN_LINE}
 {domain} {{
 \tencode zstd gzip
-\treverse_proxy 127.0.0.1:{port}
+\t@zames_metrics path /metrics
+\trespond @zames_metrics 403
+\treverse_proxy 127.0.0.1:{port} {{
+\t\theader_up X-Real-IP {{remote_host}}
+\t}}
 \theader {{
 \t\tX-Content-Type-Options nosniff
 \t\tX-Frame-Options DENY
@@ -171,7 +175,7 @@ def render_caddy(domain, port):
 
 def render_nginx(domain, port, cert, key):
     csp = ("default-src 'self'; img-src 'self' https://images.evetech.net data:; "
-           "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
+           "style-src 'self'; script-src 'self'; "
            "connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
     cert_q, key_q = nginx_quote(cert), nginx_quote(key)
     return f"""{BEGIN_LINE}
@@ -194,6 +198,10 @@ server {{
     add_header Permissions-Policy "geolocation=(), microphone=(), camera=()" always;
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
     add_header Content-Security-Policy "{csp}" always;
+
+    location = /metrics {{
+        return 403;
+    }}
 
     location / {{
         proxy_pass http://127.0.0.1:{port};
