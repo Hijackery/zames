@@ -121,6 +121,25 @@ wait_health() {
     return 1
 }
 
+# Применяет обновление к рабочему дереву.
+# 0 — успех (APPLY_MODE=ff — быстрая перемотка, reset — жёсткий сброс на origin);
+# 2 — история разошлась с origin, а ZAMES_ALLOW_RESET не включён; 1/3 — прочие ошибки.
+apply_update() {
+    local new="$1" old
+    if git merge --ff-only --quiet --no-edit "$new" >/dev/null 2>&1; then
+        APPLY_MODE=ff
+        return 0
+    fi
+    old="$(git rev-parse HEAD)"
+    git merge --abort >/dev/null 2>&1 || true
+    git merge-base --is-ancestor "$old" "$new" >/dev/null 2>&1 && return 1
+    [ "${ZAMES_ALLOW_RESET:-0}" = "1" ] || return 2
+    echo "[deploy] история upstream разошлась с ${old:0:7}; сбрасываю ветку на ${new:0:7}" >&2
+    git reset --hard "$new" >/dev/null 2>&1 || return 3
+    APPLY_MODE=reset
+    return 0
+}
+
 printf '%s%sZames · обновление%s  %s%s%s\n' "$C_BOLD" "$C_CYAN" "$C_RESET" "$C_DIM" "$APP_DIR" "$C_RESET"
 
 step "Проверяю репозиторий"
@@ -162,10 +181,20 @@ trap 'rollback_and_exit "interrupted"' INT TERM
 ROLLBACK_ARMED=1
 NEED_RESTART=0
 
-if ! git merge --ff-only --quiet --no-edit "$new" >/dev/null 2>&1; then
+APPLY_MODE=ff
+apply_rc=0
+apply_update "$new" || apply_rc=$?
+if [ "$apply_rc" -ne 0 ]; then
+    if [ "$apply_rc" -eq 2 ]; then
+        rollback_and_exit "история расходится с origin/${branch}; исправьте один раз: git -C $APP_DIR reset --hard origin/$branch (или запустите с ZAMES_ALLOW_RESET=1)"
+    fi
     rollback_and_exit "fast-forward merge failed"
 fi
-ok "файлы обновлены до ${new:0:7}"
+if [ "$APPLY_MODE" = "reset" ]; then
+    ok "файлы обновлены до ${new:0:7} (история перезаписана reset --hard)"
+else
+    ok "файлы обновлены до ${new:0:7}"
+fi
 
 check_code() {
     "$PYTHON" -m py_compile app.py webguard.py || return 1

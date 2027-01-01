@@ -308,7 +308,7 @@ sudo bash /opt/zames/deploy.sh
 Что делает `deploy.sh`:
 
 1. Проверяет, что в `/opt/zames` нет незакоммиченных изменений, и делает `git fetch`.
-2. Перематывает ветку только fast-forward на `origin/<ветка>`.
+2. Перематывает ветку только fast-forward на `origin/<ветка>`. Если история репозитория разошлась с upstream (например, историю очистили и переписали), скрипт останавливается с понятным сообщением; разовый `git -C /opt/zames reset --hard origin/main` исправляет ситуацию. Разрешить сброс прямо в deploy можно переменной окружения `ZAMES_ALLOW_RESET=1` — тогда при расхождении ветка сбрасывается на `origin/<ветка>`.
 3. Проверяет код: `py_compile`, тесты, `bash -n` для скриптов.
 4. Если изменился `systemd/zames.service`, перерендерит юнит в `/etc/systemd/system/` (включая `StateDirectory=zames`) и делает `daemon-reload`.
 5. Если в `/etc/zames/zames.env` остался старый дефолт `EXCLUDE_ALLIANCES=99004804`, очищает его: DarkSide теперь управляется галочкой интерфейса.

@@ -405,5 +405,99 @@ class DeployMigrationTests(unittest.TestCase):
             self.assertIn("old-main", (backup_dir / "zames.service.unit").read_text(encoding="utf-8"))
 
 
+class DeployApplyUpdateTests(unittest.TestCase):
+    """apply_update() должен уметь переживать расхождение истории (например, после очистки upstream)."""
+
+    @classmethod
+    def setUpClass(cls):
+        if shutil.which("git") is None:
+            raise unittest.SkipTest("git not available")
+        text = (ROOT / "deploy.sh").read_text(encoding="utf-8")
+        match = re.search(r"apply_update\(\) \{.*?\n\}", text, re.S)
+        if match is None:
+            raise unittest.SkipTest("apply_update not found in deploy.sh")
+        cls.func = match.group(0)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.repo = self.dir / "work"
+        self.env = dict(os.environ)
+        # Изолируемся от глобального git config (подписи, хуки и т.п.).
+        self.env["GIT_CONFIG_GLOBAL"] = str(self.dir / "no-global-config")
+        self.env["GIT_CONFIG_SYSTEM"] = str(self.dir / "no-system-config")
+        self.env.update({
+            "GIT_AUTHOR_NAME": "Tester", "GIT_AUTHOR_EMAIL": "tester@example.com",
+            "GIT_COMMITTER_NAME": "Tester", "GIT_COMMITTER_EMAIL": "tester@example.com",
+        })
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def git(self, *args, stdin=None, check=True):
+        res = run_shell(["git", "-C", str(self.repo), *args], env=self.env, input=stdin)
+        if check and res.returncode != 0:
+            self.fail(f"git {' '.join(args)} failed: {res.stdout}{res.stderr}")
+        return res.stdout.strip()
+
+    def init_repo(self):
+        self.repo.mkdir(parents=True, exist_ok=True)
+        self.git("init", "-q")
+        self.git("symbolic-ref", "HEAD", "refs/heads/main")
+        (self.repo / "file.txt").write_text("base\n", encoding="utf-8")
+        self.git("add", "file.txt")
+        self.git("commit", "-q", "-m", "base")
+        return self.git("rev-parse", "HEAD")
+
+    def run_apply(self, target, allow_reset=None):
+        env = dict(self.env)
+        if allow_reset is not None:
+            env["ZAMES_ALLOW_RESET"] = allow_reset
+        script = (
+            "set -Eeuo pipefail\n"
+            f"cd {shlex.quote(str(self.repo))}\n"
+            "APPLY_MODE=ff\n"
+            f"{self.func}\n"
+            "apply_rc=0\n"
+            f"apply_update {shlex.quote(target)} || apply_rc=$?\n"
+            "printf '\\nrc=%s mode=%s\\n' \"$apply_rc\" \"$APPLY_MODE\"\n"
+        )
+        return run_shell(["bash", "-c", script], env=env)
+
+    def test_fast_forward_moves_head(self):
+        base = self.init_repo()
+        (self.repo / "file.txt").write_text("v2\n", encoding="utf-8")
+        self.git("commit", "-q", "-am", "v2")
+        target = self.git("rev-parse", "HEAD")
+        self.git("reset", "-q", "--hard", base)
+        res = self.run_apply(target)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("rc=0 mode=ff", res.stdout)
+        self.assertEqual(self.git("rev-parse", "HEAD"), target)
+
+    def test_divergence_without_flag_reports_and_keeps_head(self):
+        base = self.init_repo()
+        (self.repo / "file.txt").write_text("local\n", encoding="utf-8")
+        self.git("commit", "-q", "-am", "local")
+        local_head = self.git("rev-parse", "HEAD")
+        tree = self.git("rev-parse", f"{base}^{{tree}}")
+        remote = self.git("commit-tree", tree, "-p", base, "-m", "remote")
+        res = self.run_apply(remote)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("rc=2", res.stdout)
+        self.assertEqual(self.git("rev-parse", "HEAD"), local_head)
+
+    def test_divergence_with_flag_resets_to_origin(self):
+        base = self.init_repo()
+        (self.repo / "file.txt").write_text("local\n", encoding="utf-8")
+        self.git("commit", "-q", "-am", "local")
+        tree = self.git("rev-parse", f"{base}^{{tree}}")
+        remote = self.git("commit-tree", tree, "-p", base, "-m", "remote")
+        res = self.run_apply(remote, allow_reset="1")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("rc=0 mode=reset", res.stdout)
+        self.assertEqual(self.git("rev-parse", "HEAD"), remote)
+
+
 if __name__ == "__main__":
     unittest.main()
