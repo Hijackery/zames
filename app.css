@@ -589,7 +589,8 @@ button.party-chip:hover{color:var(--accent);border-bottom-style:solid}
 .map-corner{left:max(12px,env(safe-area-inset-left));bottom:max(12px,env(safe-area-inset-bottom))}
 @media(max-width:760px){
   .topbar-main{padding-top:max(7px,env(safe-area-inset-top));padding-left:max(10px,env(safe-area-inset-left));padding-right:max(10px,env(safe-area-inset-right))}
-  .side-foot{padding-bottom:max(7px,env(safe-area-inset-bottom));padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right))}
+  /* Нижний отступ держит текст футера выше плавающей кнопки «К карте» (bottom:14px + высота ~32px). */
+  .side-foot{padding-bottom:calc(54px + env(safe-area-inset-bottom));padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right))}
   .map-tools{top:max(8px,env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left))}
   .legend{left:max(8px,env(safe-area-inset-left));bottom:max(8px,env(safe-area-inset-bottom))}
   .map-corner{left:max(8px,env(safe-area-inset-left));bottom:max(8px,env(safe-area-inset-bottom))}

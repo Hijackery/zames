@@ -19,13 +19,69 @@ GUARD_SERVICE="zames-web-guard.service"
 GUARD_TIMER="zames-web-guard.timer"
 REMOTE_URL="${ZAMES_REMOTE_URL:-https://github.com/Hijackery/zames.git}"
 
+# Цвета и прогресс-бар включаются только в терминале; NO_COLOR отключает их вручную.
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != "dumb" ]; then
+    C_RESET=$'\033[0m'; C_BOLD=$'\033[1m'; C_DIM=$'\033[2m'
+    C_RED=$'\033[31m'; C_GREEN=$'\033[32m'; C_CYAN=$'\033[36m'
+    BAR_TTY=1
+else
+    C_RESET=''; C_BOLD=''; C_DIM=''; C_RED=''; C_GREEN=''; C_CYAN=''
+    BAR_TTY=0
+fi
+STEP=0
+STEPS=7
+BAR_WIDTH=24
+BAR_OPEN=0
+
+# Прогресс-бар установки: в терминале одна строка перерисовывается на месте,
+# в логах и при NO_COLOR выводится обычной строкой на каждый шаг.
+bar_draw() {
+    local pct="$1" text="$2" fill i block="" cols avail
+    if [ "$pct" -lt 0 ]; then pct=0; fi
+    if [ "$pct" -gt 100 ]; then pct=100; fi
+    if [ "$BAR_TTY" -eq 0 ]; then
+        printf '%s[%3d%%]%s %s\n' "$C_DIM" "$pct" "$C_RESET" "$text"
+        return 0
+    fi
+    fill=$((pct * BAR_WIDTH / 100))
+    for ((i = 0; i < BAR_WIDTH; i++)); do
+        if [ "$i" -lt "$fill" ]; then block="${block}█"; else block="${block}░"; fi
+    done
+    cols="${COLUMNS:-0}"
+    if ! [ "$cols" -ge 20 ] 2>/dev/null; then cols=80; fi
+    avail=$((cols - BAR_WIDTH - 8))
+    if [ "${#text}" -gt "$avail" ] && [ "$avail" -ge 3 ]; then
+        text="${text:0:$((avail - 1))}…"
+    fi
+    printf '\r\033[2K%s%s%s %s%3d%%%s %s%s%s' \
+        "$C_CYAN" "$block" "$C_RESET" "$C_BOLD" "$pct" "$C_RESET" "$C_DIM" "$text" "$C_RESET"
+    BAR_OPEN=1
+}
+
+# Закрывает строку прогресс-бара перед обычным выводом или выходом.
+bar_end() { if [ "$BAR_TTY" -eq 1 ] && [ "$BAR_OPEN" -eq 1 ]; then printf '\n'; BAR_OPEN=0; fi; return 0; }
+
+# Новый шаг: заполнение отражает долю уже завершённых шагов.
+step() {
+    STEP=$((STEP + 1))
+    bar_draw "$(( (STEP - 1) * 100 / STEPS ))" "$*"
+}
+
+# Текущий шаг завершён: бар дозаполняется, в строке остаётся краткий итог.
+ok() { bar_draw "$(( STEP * 100 / STEPS ))" "✔ $*"; }
+
+# Дополнительное пояснение текущего шага.
+info() { bar_draw "$(( STEP * 100 / STEPS ))" "· $*"; }
+
 die() {
-    echo "[install] ERROR: $*" >&2
+    bar_end
+    printf '%s[install] ERROR: %s%s\n' "$C_RED" "$*" "$C_RESET" >&2
     exit 1
 }
 
 warn() {
-    echo "[install] WARNING: $*" >&2
+    bar_end
+    printf '%s[install] WARNING: %s%s\n' "$C_RED" "$*" "$C_RESET" >&2
 }
 
 usage() {
@@ -675,8 +731,8 @@ if systemctl is-active --quiet apache2 2>/dev/null || systemctl is-active --quie
 fi
 
 # --- Перенос/клон репозитория в /opt/zames ---
+step "Копирую файлы в $INSTALL_DIR"
 if [ "$SOURCE_DIR" != "$INSTALL_DIR" ]; then
-    echo "[install] клонирую $SOURCE_DIR -> $INSTALL_DIR"
     git -c safe.directory="$SOURCE_DIR" clone --quiet --no-hardlinks "$SOURCE_DIR" "$INSTALL_DIR" \
         || die "cannot copy repository to $INSTALL_DIR"
     chown -R root:root "$INSTALL_DIR"
@@ -691,14 +747,16 @@ for file in app.py app.js app.css index.html manifest.json sw.js icon.svg webgua
             systemd/zames.service systemd/zames-web-guard.service systemd/zames-web-guard.timer; do
     [ -f "$APP_DIR/$file" ] || die "missing $APP_DIR/$file after install copy"
 done
+ok "Файлы скопированы в $INSTALL_DIR"
 
 # --- Пользователь и конфиги ---
+step "Создаю пользователя и настройки"
 if ! id -u "$APP_USER" >/dev/null 2>&1; then
     NOLOGIN="$(command -v nologin || true)"
     NOLOGIN="${NOLOGIN:-/usr/sbin/nologin}"
     useradd --system --no-create-home --home-dir /var/lib/zames --shell "$NOLOGIN" "$APP_USER" \
         || die "cannot create service user $APP_USER"
-    echo "[install] created system user $APP_USER"
+    info "создан системный пользователь $APP_USER"
 fi
 
 umask 077
@@ -765,16 +823,20 @@ install -o root -g root -m 0600 "$TMP_ENV" "$ENV_FILE" \
     || die "не удалось записать $ENV_FILE"
 install -o root -g root -m 0600 "$TMP_CONF" "$CONF_FILE" \
     || die "не удалось записать $CONF_FILE"
+ok "Настройки записаны в $ETC_DIR"
 
 # --- Проверка порта ---
+step "Проверяю порт $PORT"
 if port_in_use "$PORT" && ! port_is_zames "$PORT"; then
     die "port $PORT is already in use by another process; choose a free PORT in $ENV_FILE"
 fi
 if port_is_zames "$PORT"; then
-    echo "[install] port $PORT is already used by $SERVICE"
+    info "порт $PORT уже обслуживается службой $SERVICE"
 fi
+ok "Порт $PORT свободен"
 
 # --- systemd ---
+step "Устанавливаю службы systemd"
 render_unit() {
     local src="$1" dest="$2" tmp
     tmp="$(mktemp)"
@@ -792,12 +854,15 @@ if ! printf '#!/bin/sh\nexec bash %s/menu.sh "$@"\n' "$APP_DIR" > /usr/local/bin
 fi
 chmod 0755 /usr/local/bin/zames
 systemctl daemon-reload
+ok "Службы systemd установлены"
 
+step "Запускаю службу $SERVICE"
 systemctl enable "$SERVICE" >/dev/null
 if ! systemctl restart "$SERVICE"; then
     journalctl -u "$SERVICE" -n 60 --no-pager >&2 || true
     die "$SERVICE failed to start"
 fi
+ok "Служба $SERVICE запущена"
 
 wait_health() {
     local tries="${1:-60}" i=0
@@ -811,18 +876,25 @@ wait_health() {
     return 1
 }
 
+step "Жду healthcheck на 127.0.0.1:$PORT"
 if ! wait_health; then
     journalctl -u "$SERVICE" -n 80 --no-pager >&2 || true
     die "$SERVICE is not healthy on 127.0.0.1:$PORT"
 fi
+ok "Служба отвечает на 127.0.0.1:$PORT"
 
+step "Настраиваю веб-сервер"
 if ! "$PYTHON" "$APP_DIR/webguard.py"; then
     die "web server site block failed; app is running, web guard timer is NOT enabled"
 fi
 
 systemctl enable "$GUARD_TIMER" >/dev/null
 systemctl restart "$GUARD_TIMER"
-echo "[install] OK: $SERVICE is healthy on 127.0.0.1:$PORT; $GUARD_TIMER enabled"
+ok "Веб-сервер настроен, таймер $GUARD_TIMER включён"
+
+bar_end
+printf '%s✔ Установка завершена%s\n' "$C_GREEN$C_BOLD" "$C_RESET"
+echo "[install] $SERVICE работает на 127.0.0.1:$PORT; $GUARD_TIMER включён"
 echo "[install] сайт: https://$DOMAIN (после обновления DNS/сертификата проверьте curl -I https://$DOMAIN/)"
 echo "[install] настройки: sudo zames settings (или пункт 7 в sudo zames); параметры установки: bash $0 --help"
 echo "[install] мастер первичной настройки и домена: sudo zames wizard"

@@ -638,6 +638,8 @@ var EN_TEXT={
 "в battle report доступны png и jpeg карточки отчёта, печать, html, csv, json и копирование ссылки или брифинга fc. экспорт рисуется локально в браузере, без внешних сервисов.":"in the battle report you can export PNG and JPEG report cards, print, HTML, CSV, JSON, and copy the link or FC briefing. Export is rendered locally in the browser without external services.",
 "сводка, события, цены plex и large skill injector из esi, статус tranquility, ущерб за час, топ альянсов, новости eve online и ваша система.":"summary, events, PLEX and Large Skill Injector prices from ESI, Tranquility status, hourly damage, top alliances, EVE Online news and your system.",
 "ничего не найдено. попробуйте «фильтр», «отчёт», «карта» или «уведомления».":"nothing found. Try «filter», «report», «map» or «notifications».",
+"2.6 — установка с прогрессом и порядок в настройках":"2.6 — Progress install and tidier settings",
+"установщик и обновление показывают прогресс-бар вместо длинного списка строк; подпись под лентой больше не перекрывается плавающей кнопкой «к карте»; тема оформления осталась только в шапке; в настройках появился выбор языка интерфейса и сброс списка отслеживаемых систем.":"the installer and update now show a progress bar instead of a long list of lines; the caption under the feed is no longer covered by the floating “Back to map” button; the theme switch lives only in the header; settings gained an interface-language picker and a way to reset the watch list.",
 "2.5 — подробные карточки и карта":"2.5 — Richer cards and map",
 "в карточках и на карте видны участники боя — альянсы и корпорации со ссылками на zkillboard; добавлены детали системы: секьюрити, регион, расстояние в прыжках и класс червоточины; к системе ведут прямые ссылки на zkillboard и dotlan; последние киллы системы открываются прямо из карточек боёв, как и из карточки на карте.":"cards and the map now show the fight's participants — alliances and corporations with zKillboard links; system details were added: security, region, jump distance and wormhole class; direct zKillboard and Dotlan links lead to the system; the system's latest kills can be opened right from fight cards, as from the map card.",
 "2.4 — отзывчивые фильтры и порядок в шапке":"2.4 — Responsive filters and a tidy header",
@@ -924,7 +926,12 @@ var EN_TEXT={
 "очистить кэш":"Clear cache",
 "локальный кэш очищен":"Local cache cleared",
 "локальный кэш ленты и карты":"Local feed and map cache",
-"настройки хранятся в этом браузере. сохранённые battle report доступны по ссылке /r/<id> и живут на сервере ограниченное время.":"Settings are stored in this browser. Saved battle reports are available by link /r/<id> and stay on the server for a limited time.",
+"язык интерфейса":"Interface language",
+"отслеживаемые системы":"Watched systems",
+"сбросить":"Reset",
+"нет систем":"No systems",
+"список отслеживаемых систем очищен":"Watch list cleared",
+"настройки хранятся в этом браузере. тема оформления переключается кнопкой в шапке. сохранённые battle report доступны по ссылке /r/<id> и живут на сервере ограниченное время.":"Settings are stored in this browser. The color theme is switched with the button in the header. Saved battle reports are available by link /r/<id> and stay on the server for a limited time.",
 "фильтров:":"Filters:",
 "активно фильтров:":"Active filters:",
 "сторон:":"Sides:",
@@ -4428,6 +4435,7 @@ function renderHelp(){
   const r=st.rule||[10,20],gr=st.gang_rule||[3,40],win=st.window||15,gwin=st.gang_window||30;
   const box=$('helpBox');if(!box) return;
   const versions=[
+    ['2.6 — Установка с прогрессом и порядок в настройках','Установщик и обновление показывают прогресс-бар вместо длинного списка строк; подпись под лентой больше не перекрывается плавающей кнопкой «К карте»; тема оформления осталась только в шапке; в настройках появился выбор языка интерфейса и сброс списка отслеживаемых систем.'],
     ['2.5 — Подробные карточки и карта','В карточках и на карте видны участники боя — альянсы и корпорации со ссылками на zKillboard; добавлены детали системы: секьюрити, регион, расстояние в прыжках и класс червоточины; к системе ведут прямые ссылки на zKillboard и Dotlan; последние киллы системы открываются прямо из карточек боёв, как и из карточки на карте.'],
     ['2.4 — Отзывчивые фильтры и порядок в шапке','Кнопки типа, секьюрити и сброса точки отсчёта в фильтре снова реагируют на нажатие; в разделе дополнительных условий видно, сколько условий включено; переключатель New Eden / Wormholes переехал к названию, а действия и иконки в шапке выстроены по смыслу.'],
     ['2.3 — Постоянный адрес страницы','Работа с лентой, картой и фильтрами больше не переписывает адрес в браузере: ссылка остаётся той же; отдельный адрес получают только отчёты, открываемые в новой вкладке.'],
@@ -4447,7 +4455,7 @@ function renderHelp(){
   box.innerHTML=`
   <div class="help-intro">
     <div>
-      <span class="help-version">Версия ${esc((meta&&meta.version)||'2.5')}</span>
+      <span class="help-version">Версия ${esc((meta&&meta.version)||'2.6')}</span>
       <p>Короткая карта возможностей: что означают события и как работать с картой, лентой, фильтрами и Battle report.</p>
     </div>
     <div class="help-actions"><button type="button" class="ghost-btn tour-start" id="tourStart">Начать обучение</button></div>
@@ -4535,7 +4543,8 @@ function setHelp(open){
 }
 let settingsReturnFocus=null;
 function syncSettings(){
-  const th=$('settingsTheme');if(th) th.value=document.documentElement.dataset.theme||'dark';
+  const lg=$('settingsLang');if(lg) lg.value=uiLang;
+  const cw=$('settingsClearWatch');if(cw){const n=watchedSystems.size;cw.textContent=n?('Сбросить ('+n+')'):'Нет систем';cw.disabled=!n;}
   const c=$('settingsCalm');if(c){c.setAttribute('aria-pressed',String(calm));c.textContent=calm?'Меньше анимации: включено':'Меньше анимации';}
   const n=$('settingsNotify');
   if(n){
@@ -4543,7 +4552,7 @@ function syncSettings(){
     n.textContent='Уведомления: '+sup;
     n.disabled=!('Notification' in window)||Notification.permission==='denied';
   }
-  const v=$('settingsVersion');if(v) v.textContent=meta?('Версия '+(meta.version||'2.5')):'Версия 2.5';
+  const v=$('settingsVersion');if(v) v.textContent=meta?('Версия '+(meta.version||'2.6')):'Версия 2.6';
 }
 function setSettings(open){
   const modal=$('settingsModal'),back=$('settingsBackdrop'),btn=$('settingsBtn');
@@ -4732,8 +4741,15 @@ if($('reportAnalyze')) $('reportAnalyze').addEventListener('click',async()=>{
 });
 if($('settingsClose')) $('settingsClose').addEventListener('click',()=>setSettings(false));
 if($('settingsBackdrop')) $('settingsBackdrop').addEventListener('click',()=>setSettings(false));
-if($('settingsTheme')) $('settingsTheme').addEventListener('change',e=>{
-  applyTheme(e.target.value);syncSettings();
+if($('settingsLang')) $('settingsLang').addEventListener('change',e=>{
+  const next=e.target.value==='en'?'en':'ru';
+  if(next!==uiLang){uiLang=next;applyLang()}
+  syncSettings();
+});
+if($('settingsClearWatch')) $('settingsClearWatch').addEventListener('click',()=>{
+  watchedSystems.clear();saveWatched();syncSettings();
+  try{if(typeof panel==='function') panel()}catch(e){}
+  showToast('Список отслеживаемых систем очищен');
 });
 if($('settingsCalm')) $('settingsCalm').addEventListener('click',()=>{
   calm=!calm;try{localStorage.setItem('zames-calm',calm?'1':'0')}catch(e){}

@@ -8,20 +8,60 @@ UNIT_FILES=(zames.service zames-web-guard.service zames-web-guard.timer)
 UNIT_BACKUP_DIR=""
 ENV_FILE="${ZAMES_ENV_FILE:-/etc/zames/zames.env}"
 
-# Цвета только в терминале; NO_COLOR отключает их вручную.
+# Цвета и прогресс-бар включаются только в терминале; NO_COLOR отключает их вручную.
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != "dumb" ]; then
     C_RESET=$'\033[0m'; C_BOLD=$'\033[1m'; C_DIM=$'\033[2m'
     C_RED=$'\033[31m'; C_GREEN=$'\033[32m'; C_CYAN=$'\033[36m'
+    BAR_TTY=1
 else
     C_RESET=''; C_BOLD=''; C_DIM=''; C_RED=''; C_GREEN=''; C_CYAN=''
+    BAR_TTY=0
 fi
 STEP=0
 STEPS=7
-step() { STEP=$((STEP + 1)); printf '\n%s[%s/%s]%s %s%s%s\n' "$C_DIM" "$STEP" "$STEPS" "$C_RESET" "$C_BOLD" "$*" "$C_RESET"; }
-ok() { printf '%s  ✔%s %s\n' "$C_GREEN" "$C_RESET" "$*"; }
-info() { printf '%s  · %s%s\n' "$C_DIM" "$*" "$C_RESET"; }
+BAR_WIDTH=24
+BAR_OPEN=0
+
+# Прогресс-бар: в терминале одна строка перерисовывается на месте,
+# в логах и при NO_COLOR выводится обычной строкой на каждый шаг.
+bar_draw() {
+    local pct="$1" text="$2" fill i block="" cols avail
+    if [ "$pct" -lt 0 ]; then pct=0; fi
+    if [ "$pct" -gt 100 ]; then pct=100; fi
+    if [ "$BAR_TTY" -eq 0 ]; then
+        printf '%s[%3d%%]%s %s\n' "$C_DIM" "$pct" "$C_RESET" "$text"
+        return 0
+    fi
+    fill=$((pct * BAR_WIDTH / 100))
+    for ((i = 0; i < BAR_WIDTH; i++)); do
+        if [ "$i" -lt "$fill" ]; then block="${block}█"; else block="${block}░"; fi
+    done
+    cols="${COLUMNS:-0}"
+    if ! [ "$cols" -ge 20 ] 2>/dev/null; then cols=80; fi
+    avail=$((cols - BAR_WIDTH - 8))
+    if [ "${#text}" -gt "$avail" ] && [ "$avail" -ge 3 ]; then
+        text="${text:0:$((avail - 1))}…"
+    fi
+    printf '\r\033[2K%s%s%s %s%3d%%%s %s%s%s' \
+        "$C_CYAN" "$block" "$C_RESET" "$C_BOLD" "$pct" "$C_RESET" "$C_DIM" "$text" "$C_RESET"
+    BAR_OPEN=1
+}
+
+# Закрывает строку прогресс-бара перед обычным выводом или выходом.
+bar_end() { if [ "$BAR_TTY" -eq 1 ] && [ "$BAR_OPEN" -eq 1 ]; then printf '\n'; BAR_OPEN=0; fi; return 0; }
+
+# Новый шаг: заполнение отражает долю уже завершённых шагов.
+step() {
+    STEP=$((STEP + 1))
+    bar_draw "$(( (STEP - 1) * 100 / STEPS ))" "$*"
+}
+
+# Текущий шаг завершён: бар дозаполняется, в строке остаётся краткий итог.
+ok() { bar_draw "$(( STEP * 100 / STEPS ))" "✔ $*"; }
+info() { bar_draw "$(( STEP * 100 / STEPS ))" "· $*"; }
 
 die() {
+    bar_end
     printf '%s[deploy] ERROR: %s%s\n' "$C_RED" "$*" "$C_RESET" >&2
     exit 1
 }
@@ -44,6 +84,7 @@ rollback_and_exit() {
     local reason="$1"
     trap - ERR INT TERM
     set +e
+    bar_end
     if [ "${ROLLBACK_ARMED:-0}" -eq 1 ]; then
         echo "[deploy] ERROR: $reason; rolling back $new -> $old" >&2
         if ! git reset --hard "$old"; then
@@ -161,11 +202,13 @@ new="$(git rev-parse --verify "origin/${branch}^{commit}")" \
 old="$(git rev-parse HEAD)"
 
 if [ "$new" = "$old" ]; then
+    STEPS=3
     ok "обновлений нет · $old"
     step "Проверяю службу"
     systemctl is-active --quiet "$SERVICE" || die "$SERVICE is not active"
     wait_health 20 || die "$SERVICE is not healthy"
     ok "служба $SERVICE активна, healthcheck пройден"
+    bar_end
     printf '\n%s✔ Уже установлена последняя версия.%s\n\n' "$C_GREEN" "$C_RESET"
     exit 0
 fi
@@ -205,15 +248,11 @@ check_code() {
         rc=1
     else
         n="$(sed -n 's/^Ran \([0-9][0-9]*\) test[s]* in .*/\1/p' "$log" | tail -n 1)"
-        ok "тесты пройдены${n:+ · тестов: $n}"
     fi
     rm -f "$log"
     [ "$rc" -eq 0 ] || return 1
-    if bash -n install.sh deploy.sh menu.sh bootstrap.sh; then
-        ok "синтаксис скриптов в порядке"
-    else
-        return 1
-    fi
+    bash -n install.sh deploy.sh menu.sh bootstrap.sh || return 1
+    ok "код и тесты в порядке${n:+ · тестов: $n}"
     return 0
 }
 
@@ -302,6 +341,7 @@ if [ -n "${UNIT_BACKUP_DIR:-}" ]; then
     rm -rf "$UNIT_BACKUP_DIR"
     UNIT_BACKUP_DIR=""
 fi
+bar_end
 printf '\n%s✔ Обновление завершено%s\n' "$C_GREEN" "$C_RESET"
 printf '  версия   %s → %s%s%s\n' "${old:0:7}" "$C_BOLD" "${new:0:7}" "$C_RESET"
 printf '  ветка    %s\n' "$branch"

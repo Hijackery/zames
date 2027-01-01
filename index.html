@@ -386,8 +386,8 @@
     </div>
     <div class="help-body settings-body">
       <div class="settings-row">
-        <label for="settingsTheme">Тема оформления</label>
-        <select id="settingsTheme"><option value="light">Светлая</option><option value="dark">Тёмная</option><option value="deep">Очень тёмная</option></select>
+        <label for="settingsLang">Язык интерфейса</label>
+        <select id="settingsLang"><option value="ru">Русский</option><option value="en">English</option></select>
       </div>
       <div class="settings-row">
         <span>Движение и анимации</span>
@@ -398,6 +398,10 @@
         <button type="button" class="ghost-btn" id="settingsNotify">Разрешить уведомления</button>
       </div>
       <div class="settings-row">
+        <span>Отслеживаемые системы</span>
+        <button type="button" class="ghost-btn" id="settingsClearWatch">Сбросить</button>
+      </div>
+      <div class="settings-row">
         <span>Локальный кэш ленты и карты</span>
         <button type="button" class="ghost-btn" id="settingsClearCache">Очистить кэш</button>
       </div>
@@ -405,7 +409,7 @@
         <span>Версия приложения</span>
         <b id="settingsVersion">—</b>
       </div>
-      <p class="settings-note">Настройки хранятся в этом браузере. Сохранённые Battle report доступны по ссылке /r/&lt;id&gt; и живут на сервере ограниченное время.</p>
+      <p class="settings-note">Настройки хранятся в этом браузере. Тема оформления переключается кнопкой в шапке. Сохранённые Battle report доступны по ссылке /r/&lt;id&gt; и живут на сервере ограниченное время.</p>
     </div>
   </section>
   <section class="help-modal settings-modal" id="reportModal" role="dialog" aria-modal="true" aria-labelledby="reportTitle" tabindex="-1" hidden>
