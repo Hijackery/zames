@@ -9,7 +9,7 @@ from urllib.parse import urlencode, urljoin, urlparse, parse_qs
 FEED = "https://r2z2.zkillboard.com/ephemeral"
 ESI = "https://esi.evetech.net"
 CONTACT = os.getenv("CONTACT", "no-contact").strip() or "no-contact"
-APP_VERSION = os.getenv("APP_VERSION", "2.1").strip() or "2.1"
+APP_VERSION = os.getenv("APP_VERSION", "2.2").strip() or "2.2"
 UA = f"zames/{APP_VERSION} (+https://github.com/Hijackery/zames; {CONTACT})"
 SDE = "https://sde.evetech.net/tranquility/latest/"
 WINDOW = int(os.getenv("FIGHT_WINDOW", 15 * 60))
@@ -106,6 +106,9 @@ EVE_CLIENT_SECRET = os.getenv("EVE_CLIENT_SECRET", "").strip()
 EVE_REDIRECT_URI = os.getenv("EVE_REDIRECT_URI", "").strip()
 PUBLIC_URL = os.getenv("PUBLIC_URL", "").strip().rstrip("/")
 APP_CHANGELOG = [
+    {"version": "2.2", "title": "Доступность и наблюдаемость",
+     "items": ["Окно ввода пароля DarkSide управляется с клавиатуры: фокус остаётся внутри окна",
+               "В служебных метриках /metrics виден счётчик событий аудита"]},
     {"version": "2.1", "title": "Надёжность ленты и хранения",
      "items": ["Лента сама догоняет поток после сбоев и пропусков, карта не замирает",
                "Отчёты выдерживают перезапуск и перегрузку",
@@ -201,7 +204,7 @@ def _save_rate_limits():
 
 atexit.register(_save_rate_limits)
 darkside_fails, darkside_lock = {}, threading.Lock()
-metrics_counts = {"requests": 0, "rate_limited": 0, "state_saved": 0, "state_failed": 0, "feed_errors": 0}
+metrics_counts = {"requests": 0, "rate_limited": 0, "state_saved": 0, "state_failed": 0, "feed_errors": 0, "audit_events": 0}
 
 
 def log_json(level, event, **fields):
@@ -211,7 +214,7 @@ def log_json(level, event, **fields):
 
 
 def audit(event, **fields):
-    metrics_counts["audit_events"] = metrics_counts.get("audit_events", 0) + 1
+    metrics_counts["audit_events"] += 1
     rec = {"ts": round(time.time(), 3), "audit": True, "event": event}
     rec.update(fields)
     print(json.dumps(rec, ensure_ascii=False, separators=(",", ":")), flush=True)
@@ -604,6 +607,8 @@ def prometheus_metrics():
         f"zames_state_failed_total {metrics_counts['state_failed']}",
         "# TYPE zames_feed_errors_total counter",
         f"zames_feed_errors_total {metrics_counts['feed_errors']}",
+        "# TYPE zames_audit_events_total counter",
+        f"zames_audit_events_total {metrics_counts['audit_events']}",
     ]
     return "\n".join(lines) + "\n"
 

@@ -497,6 +497,25 @@ def main():
             assert whpage.locator("#whTimeline").is_visible()
             whpage.close()
 
+            bctx = browser.new_context(viewport={"width": 1280, "height": 800})
+            bpage = bctx.new_page()
+            setup_routes(bpage)
+            bpage.context.route("**/api/me", lambda r: r.fulfill(
+                status=200, content_type="application/json", body=json.dumps({
+                    "sso": True, "logged_in": True, "full_access": False,
+                    "character_id": 123, "name": "Pilot", "csrf": "csrftoken",
+                    "system_id": 30000142, "system_name": "Jita", "sec": 0.9,
+                    "region": "The Forge", "ship": {"type_id": 10, "name": "Rifter"}})))
+            bpage.goto(base, wait_until="load")
+            bpage.wait_for_selector("#authBanner:not([hidden])")
+            assert bpage.evaluate("document.activeElement.id") == "authPassword"
+            bpage.locator("#authLogout2").focus()
+            bpage.keyboard.press("Tab")
+            assert bpage.evaluate("document.activeElement.id") == "authPassword"
+            bpage.keyboard.press("Shift+Tab")
+            assert bpage.evaluate("document.activeElement.id") == "authLogout2"
+            bctx.close()
+
             assert not errors, errors
             ctx.close()
 

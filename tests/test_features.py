@@ -825,6 +825,10 @@ class ObservabilityTests(Base):
         self.assertIn("zames_recent_kills 1", m)
         self.assertIn("zames_feed_ok 1", m)
         self.assertIn("zames_requests_total", m)
+        self.assertIn("zames_audit_events_total", m)
+        before = app.metrics_counts["audit_events"]
+        app.audit("metrics.audit_test", note="probe")
+        self.assertIn(f"zames_audit_events_total {before + 1}", app.prometheus_metrics())
 
     def test_metrics_and_health_endpoints(self):
         app.RATE_LIMIT_PER_MIN, app.RATE_BURST = 600, 100
@@ -1682,7 +1686,8 @@ class StaticUiContractTests(unittest.TestCase):
                        "data-filter-ship", "data-focus-map", "function cardKindTag",
                        "function cardHeadHtml", "function eventCardHtml",
                        "function applyQuickFilter", "function showEventOnMap",
-                       "function scrollCardIntoView", "function renderHelp", "helpReturnFocus"):
+                       "function scrollCardIntoView", "function renderHelp", "helpReturnFocus",
+                       "function focusAuthBanner", "authBannerShown"):
             self.assertIn(needle, js)
         self.assertIn(".sr-only", css)
         self.assertIn(".br-tabs", css)
